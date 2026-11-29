@@ -1,0 +1,13 @@
+[Unit]
+Description=Release Wi-Fi profiles from the made-up ath11k address
+After=NetworkManager.service
+Requires=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/gts9wifi-wifi-unbind
+TimeoutStartSec=30
+
+[Install]
+WantedBy=NetworkManager.service

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Release Wi-Fi profiles from the made-up ath11k address.
+#
+# ath11k invents a new permanent address (00:03:7f:…) at every boot; the
+# unit's real address is set as the cloned address (gts9wifi-wifi-address).
+# GNOME Settings binds a profile it creates to the device's *permanent*
+# address (802-11-wireless.mac-address), so after the next boot that profile
+# no longer matches the Wi-Fi device: the password is asked again and a new
+# "SSID 1", "SSID 2" … profile is made each time.  Runs after
+# NetworkManager has started and clears such bindings; NetworkManager then
+# autoconnects the profile as usual.  Bindings to any other address are kept.
+set -euo pipefail
+
+nmcli -g UUID,TYPE connection show | while IFS=: read -r uuid type; do
+	[ "$type" = 802-11-wireless ] || continue
+	mac=$(nmcli -g 802-11-wireless.mac-address connection show "$uuid" | tr -d '\\')
+	case ${mac,,} in
+	00:03:7f:*)
+		nmcli connection modify "$uuid" 802-11-wireless.mac-address ""
+		echo "unbound $(nmcli -g connection.id connection show "$uuid") from ${mac,,}"
+		;;
+	esac
+done

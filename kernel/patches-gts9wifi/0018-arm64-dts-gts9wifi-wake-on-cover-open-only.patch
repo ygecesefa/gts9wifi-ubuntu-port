@@ -1,0 +1,25 @@
+From: gts9wifi Ubuntu port
+Subject: [PATCH] arm64: dts: qcom: gts9wifi: wake only when the book cover opens
+
+The book-cover hall switch (SW_LID, TLMM GPIO107) is a wakeup source on
+both edges, so closing the cover over a tablet that had already gone to
+sleep woke it again: the screen came on and logind suspended it ~9 s later
+(journal: "PM: suspend entry", "Lid closed.", "PM: suspend exit" in the
+same second).  wakeup-event-action = EV_ACT_DEASSERTED makes gpio-keys
+switch the line to the rising (cover opened) edge while suspended, so only
+opening the cover wakes the tablet.  Lid events while awake are unchanged.
+
+Verified on hardware with the DTB of the running kernel #8 set and this
+single property added (boot a12bc9e7…, vendor_boot b88e65e2…).
+
+---
+--- a/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
+@@ -345,6 +345,7 @@
+ 			gpios = <&tlmm 107 GPIO_ACTIVE_LOW>;
+ 			debounce-interval = <50>;
+ 			wakeup-source;
++			wakeup-event-action = <2>; /* EV_ACT_DEASSERTED: cover opened */
+ 		};
+ 	};
+ 

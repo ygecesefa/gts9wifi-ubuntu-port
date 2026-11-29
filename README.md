@@ -121,7 +121,7 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Display (ANA38407, 2560×1600) | ✅ | GNOME on Wayland, backlight, rotation |
 | Touchscreen (FTS1BA90A) | ✅ | multitouch; double tap to wake (< 1 s) |
 | S Pen (WEZ01) | ✅ | pressure, hover, **tilt** |
-| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 25.2, Vulkan 1.4 |
+| GPU (Adreno 740) | ✅ | Freedreno / Turnip, Mesa 25.2, Vulkan 1.4; games use a separate Turnip 26.3 ([packaging/turnip](packaging/turnip/)) |
 | Wi-Fi (WCN6855) | ✅ | 2.4 and 5 GHz, with the tablet's tuned board data |
 | Bluetooth | ✅ | the tablet's own address, read from EFS |
 | Audio | ✅ | speakers (CS35L45), microphone |
@@ -131,6 +131,12 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 | Hardware video | ✅ | iris VPU decode (H.264, HEVC, VP9) and encode (H.264, HEVC) in GStreamer apps; H.264 and HEVC in Firefox |
 | Sensors | ✅ | auto-rotation, ambient light, compass |
 | Suspend / wake | ✅ | power key suspends and wakes instantly; hold for Restart / Power Off |
+| Book cover | ✅ | closing sleeps, opening wakes; a cover closed over a sleeping tablet no longer wakes it (v0.5.1) |
+| Steam (ARM64) + Proton | ✅ | Valve's ARM64 client, Windows games via Proton (ARM64); Big Picture at login in gamescope ([packaging/steam](packaging/steam/)) |
+| Game Manager | ✅ | fps cap, Big Picture resolution, keep screen on, rotation lock, heat protection, emulators, controllers |
+| PS5/PS4 Remote Play | ✅ | chiaki-ng with iris hardware decoding; *Fullscreen* in the stream menu, **L2+R2+L3+R3** toggles full screen ([packaging/chiaki-ng](packaging/chiaki-ng/)) |
+| Controllers | ✅ | DualSense, Xbox, USB pads; **tablet motion as controller gyro** (virtual DualSense, ~200 Hz) for pads without gyro ([packaging/gyropad](packaging/gyropad/)) |
+| Emulators | ✅ | installed on request: RetroArch, DuckStation, Play!, RPCS3, PPSSPP, Dolphin, Ryujinx, Eden, xemu, melonDS, Flycast, MAME |
 | Fingerprint (under-display EL721) | ✅ | unlock, sudo, polkit; needs the calibration step above |
 | On-screen keyboard | ✅ | GTK, Chromium, Firefox; floating keyboard button for X11 apps |
 | `/vendor` | ✅ | mapped read-only from Android's `super` (firmware source); ext4 or erofs |
@@ -140,6 +146,11 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 > the packages rebuilt for this tablet (cameras, fingerprint, Waydroid,
 > Firefox hardware video stop working). v0.4.1 turns the offer off; on
 > v0.4.0 run `sudo sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades`.
+> **v0.5.1** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.1.md)): closing the
+> book cover no longer wakes the tablet, Wi-Fi keeps its password, tablet motion
+> as controller gyro, chiaki-ng full screen from the controller.
+> **v0.5.0 "GalaxyDeck"** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.0.md)):
+> ARM64 Steam with Proton, Big Picture at login, gamescope, Game Manager, emulators.
 > **v0.4.2** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.4.2.md)) ends a Wi-Fi
 > stutter every ~35 s (background scans) that game streaming showed.
 > **v0.4.1** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.4.1.md)) also

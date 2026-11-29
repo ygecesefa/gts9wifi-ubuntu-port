@@ -371,7 +371,7 @@ for unit in gts9wifi-usb-net.service gts9wifi-device-control.service \
 	mnt-vendor-persist.mount vendor.mount gts9wifi-adsp-boot.service pd-mapper.service \
 	gts9wifi-sensor-registry.service hexagonrpcd-adsp-sensorspd.service \
 	gts9wifi-rtc-restore.service gts9wifi-rtc-save.path gts9wifi-import-backup.service \
-	gts9wifi-wifi-address.service gts9wifi-boot-animation.service \
+	gts9wifi-wifi-address.service gts9wifi-wifi-unbind.service gts9wifi-boot-animation.service \
 	gts9wifi-fingerprint-runtime.service gts9wifi-fingerprint-secure.service \
 	gts9wifi-fingerprint-ui.service gts9wifi-zram.service \
 	ssh.service NetworkManager.service; do
@@ -406,6 +406,12 @@ if [ "$chiaki" = 1 ]; then
 	rm -f "$rootfs/tmp/chiaki-ng-gts9wifi.flatpak"
 	test -d "$rootfs/var/lib/flatpak/app/io.github.streetpea.Chiaki4deck/current" || {
 		echo 'chiaki-ng not installed' >&2; exit 1; }
+	# The zero-copy path (patch 0004) aborts in libplacebo on the iris NV12
+	# frame (one DRM layer for two planes); until FFmpeg exports one layer
+	# per plane, keep the copy path, as on the tablet.
+	mkdir -p "$rootfs/var/lib/flatpak/overrides"
+	printf '[Environment]\nCHIAKI_V4L2M2M_COPY=1\n' \
+		> "$rootfs/var/lib/flatpak/overrides/io.github.streetpea.Chiaki4deck"
 fi
 
 echo "== Waydroid (Android apps; the Android image is downloaded on first launch)"
