@@ -9,7 +9,7 @@ details.
 
 ## You need
 
-- Galaxy Tab S9 Wi-Fi **SM-X710** (`gts9wifi`) with an **unlocked bootloader**
+- Galaxy Tab S9 Wi-Fi **SM-X710** (`gts9wifi`), or Galaxy Tab S9 5G **SM-X716 / SM-X716B** (`gts9`, **experimental**: same `board-id` and core hardware verified from stock DTBO, but not yet tested on a real 5G unit; cellular/5G modem is disabled in Ubuntu, Wi-Fi and Bluetooth only; keep `android-restore.zip` and a PC with fastboot/Odin ready) with an **unlocked bootloader**
 - a microSD card, 16 GB or larger (it is erased). Not a card adopted as
   internal storage: the installer refuses those.
 - one of:

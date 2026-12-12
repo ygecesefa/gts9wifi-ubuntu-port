@@ -52,12 +52,34 @@ esac
 rm -rf $W
 mkdir -p $W
 ui "=============================================="
-ui " $title - Galaxy Tab S9 Wi-Fi (SM-X710)"
+ui " $title - Galaxy Tab S9 (SM-X710 / SM-X716)"
 ui "=============================================="
+detect_model() {
+	for p in \
+		"$(getprop ro.product.vendor.device 2>/dev/null)" \
+		"$(getprop ro.product.device 2>/dev/null)" \
+		"$(getprop ro.build.product 2>/dev/null)" \
+		"$(getprop ro.boot.hardware.sku 2>/dev/null)" \
+		"$(getprop ro.product.vendor.model 2>/dev/null)" \
+		"$(getprop ro.product.model 2>/dev/null)"; do
+		case "$p" in
+			gts9wifi|lineage_gts9wifi|gts9wifixx|gts9wifixxx|SM-X710|SM-X710*)
+				echo wifi; return 0 ;;
+			gts9|lineage_gts9|gts95g|gts9xx|gts9eea|gts9ks|gts9zc|gts9zh|SM-X716|SM-X716*|SM-X718*)
+				echo 5g; return 0 ;;
+		esac
+	done
+	return 1
+}
 dev=$(getprop ro.product.device)
-case "$dev $(getprop ro.build.product) $(getprop ro.product.vendor.device)" in
-	*gts9wifi*) ;;
-	*) fail "This zip is only for the SM-X710 (gts9wifi) (device: $dev)" ;;
+vdev=$(getprop ro.product.vendor.device)
+model=$(detect_model || true)
+case "$model" in
+	wifi) ;;
+	5g)
+		ui "Note: Galaxy Tab S9 5G (SM-X716) support is experimental (no 5G modem in Ubuntu)."
+		;;
+	*) fail "Only SM-X710 (gts9wifi) and SM-X716 (gts9, experimental) are supported (device: $dev, vendor: $vdev)" ;;
 esac
 
 # The Ubuntu boot images mount their root by label from the microSD: without

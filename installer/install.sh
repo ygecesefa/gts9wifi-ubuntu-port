@@ -156,17 +156,48 @@ copy_fingerprint() {
 rm -rf $W
 mkdir -p $W/pay $W/android
 ui "=============================================="
-ui " Ubuntu 24.04 - Galaxy Tab S9 Wi-Fi (SM-X710)"
+ui " Ubuntu 24.04 - Galaxy Tab S9 (SM-X710 / SM-X716)"
 if [ $MODE = android ]; then ui " microSD installer (Magisk)"; else ui " microSD installer"; fi
 ui "=============================================="
 
 # ---- 1. checks ----------------------------------------------------------
+# ro.product.vendor.device first: ROMs ported from other devices (HyperOS)
+# may rename the system side while vendor stays Samsung's real board identity.
+# Match exact tokens so S9+ (gts9p*), S9 Ultra (gts9u*) and S9 FE (gts9fe*)
+# are always rejected.
+detect_model() {
+	for p in \
+		"$(getprop ro.product.vendor.device 2>/dev/null)" \
+		"$(getprop ro.product.device 2>/dev/null)" \
+		"$(getprop ro.build.product 2>/dev/null)" \
+		"$(getprop ro.boot.hardware.sku 2>/dev/null)" \
+		"$(getprop ro.product.vendor.model 2>/dev/null)" \
+		"$(getprop ro.product.model 2>/dev/null)"; do
+		case "$p" in
+			gts9wifi|lineage_gts9wifi|gts9wifixx|gts9wifixxx|SM-X710|SM-X710*)
+				echo wifi; return 0 ;;
+			gts9|lineage_gts9|gts95g|gts9xx|gts9eea|gts9ks|gts9zc|gts9zh|SM-X716|SM-X716*|SM-X718*)
+				echo 5g; return 0 ;;
+		esac
+	done
+	return 1
+}
 dev=$(getprop ro.product.device)
-# ro.product.vendor.device too: ROMs ported from other devices (HyperOS)
-# may rename the system side, the vendor image stays Samsung's.
-case "$dev $(getprop ro.build.product) $(getprop ro.boot.hardware.sku 2>/dev/null) $(getprop ro.product.vendor.device)" in
-	*gts9wifi*) ;;
-	*) fail "This zip is only for the SM-X710 (gts9wifi) (device: $dev)" ;;
+vdev=$(getprop ro.product.vendor.device)
+model=$(detect_model || true)
+case "$model" in
+	wifi) ;;
+	5g)
+		ui ""
+		ui "WARNING: EXPERIMENTAL 5G SUPPORT (Galaxy Tab S9 5G / SM-X716)"
+		ui "  - Same board-id and core hardware as SM-X710, but NOT yet tested on a 5G unit."
+		ui "  - Cellular / 5G modem does NOT work in Ubuntu (Wi-Fi and Bluetooth only)."
+		ui "  - Keep GTS9W_BACK/android-restore.zip (and a PC with fastboot/Odin) ready"
+		ui "    in case Ubuntu does not boot on your device."
+		ask "Continue with experimental Galaxy Tab S9 5G (SM-X716) install?" ||
+			fail "Cancelled; nothing was written"
+		;;
+	*) fail "Only SM-X710 (gts9wifi) and SM-X716 (gts9, experimental) are supported (device: $dev, vendor: $vdev)" ;;
 esac
 
 [ -b $SD ] || fail "No microSD card found ($SD)"

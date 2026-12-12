@@ -28,7 +28,7 @@ mkdir -p /sys/block/mmcblk1/device; echo SD > /sys/block/mmcblk1/device/type
 mount -t tmpfs none /dev/input
 mkfifo /dev/input/event0
 mkdir -p $S/bin
-printf '#!/bin/sh\ncase "$1" in ro.product.device|ro.build.product) echo gts9wifi;; ro.build.fingerprint) cat %s/fingerprint.prop 2>/dev/null || echo test/fake;; sys.boot_completed) echo 1;; esac\n' $S > $S/bin/getprop
+printf '#!/bin/sh\ncase "$1" in ro.product.device|ro.build.product|ro.product.vendor.device) echo %s;; ro.build.fingerprint) cat %s/fingerprint.prop 2>/dev/null || echo test/fake;; sys.boot_completed) echo 1;; esac\n' "${TEST_DEVICE:-gts9wifi}" "$S" > $S/bin/getprop
 printf '#!/bin/sh\nfor p in /dev/block/mmcblk1p*; do l=$(/usr/sbin/blkid -p -s LABEL -o value "$(readlink -f $p)"); [ -n "$l" ] && echo "$p: LABEL=\\"$l\\""; done\n' > $S/bin/blkid
 printf '#!/bin/sh\necho "sm $*" >> %s/sm.log\n' $S > $S/bin/sm
 printf '#!/bin/sh\necho REBOOT >> %s/reboot.log\n' $S > $S/bin/reboot

@@ -13,7 +13,7 @@ images are backed up first.
 
 | | |
 |---|---|
-| Device | Samsung Galaxy Tab S9 Wi-Fi, SM-X710, codename `gts9wifi` (S9+ / Ultra: not supported) |
+| Device | Samsung Galaxy Tab S9 Wi-Fi (`SM-X710`, `gts9wifi`) and **5G (`SM-X716` / `SM-X716B`, `gts9` — experimental, no 5G modem in Ubuntu)** (S9+ / Ultra / FE: not supported) |
 | SoC | Qualcomm SM8550 (Snapdragon 8 Gen 2), Adreno 740 |
 | Kernel | mainline Linux 7.2.0 + gts9wifi drivers and patches |
 | Userspace | Ubuntu 24.04 LTS (noble), GNOME 46 on Wayland |
@@ -29,7 +29,7 @@ switch to Ubuntu and the fingerprint calibration in one go.
 
 You need:
 
-- an SM-X710 with an **unlocked bootloader**; tested on LineageOS 22
+- an **SM-X710** (`gts9wifi`) or **SM-X716 / SM-X716B** (`gts9`, **experimental** — untested on 5G hardware, cellular modem disabled in Ubuntu, Wi-Fi/BT only) with an **unlocked bootloader**; tested on LineageOS 22 (SM-X710)
 - a **microSD card of 16 GB or more** (it is erased; not one adopted as
   internal storage)
 - either a custom recovery with `adb sideload` and a PC with `adb`, or Magisk
@@ -146,6 +146,9 @@ Legend: ✅ works, tested on the tablet · 🟡 partial or not retested · ❌ n
 > the packages rebuilt for this tablet (cameras, fingerprint, Waydroid,
 > Firefox hardware video stop working). v0.4.1 turns the offer off; on
 > v0.4.0 run `sudo sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades`.
+> **v0.5.2** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.2.md)): adds
+> experimental installer and dual-boot support for the Galaxy Tab S9 5G
+> (`SM-X716` / `gts9`, Wi-Fi/BT only in Ubuntu; same Ubuntu image as v0.5.1).
 > **v0.5.1** ([release notes](docs/gts9wifi/RELEASE-NOTES-v0.5.1.md)): closing the
 > book cover no longer wakes the tablet, Wi-Fi keeps its password, tablet motion
 > as controller gyro, chiaki-ng full screen from the controller.

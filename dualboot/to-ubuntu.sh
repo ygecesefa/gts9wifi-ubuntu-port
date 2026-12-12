@@ -145,8 +145,31 @@ pick_images() {
     fi
 }
 
+detect_model() {
+    for p in \
+        "$(getprop ro.product.vendor.device 2>/dev/null)" \
+        "$(getprop ro.product.device 2>/dev/null)" \
+        "$(getprop ro.build.product 2>/dev/null)" \
+        "$(getprop ro.boot.hardware.sku 2>/dev/null)" \
+        "$(getprop ro.product.vendor.model 2>/dev/null)" \
+        "$(getprop ro.product.model 2>/dev/null)"; do
+        case "$p" in
+            gts9wifi|lineage_gts9wifi|gts9wifixx|gts9wifixxx|SM-X710|SM-X710*)
+                echo wifi; return 0 ;;
+            gts9|lineage_gts9|gts95g|gts9xx|gts9eea|gts9ks|gts9zc|gts9zh|SM-X716|SM-X716*|SM-X718*)
+                echo 5g; return 0 ;;
+        esac
+    done
+    return 1
+}
+
 [ "$(id -u)" = 0 ] || { echo "ERROR: root needed (su), or flash GTS9W_BACK/ubuntu-boot.zip in recovery"; exit 1; }
-[ "$(getprop ro.product.device)" = "gts9wifi" ] || { echo "ERROR: this device is not a gts9wifi!"; exit 1; }
+model=$(detect_model || true)
+case "$model" in
+    wifi) ;;
+    5g) echo "WARNING: Galaxy Tab S9 5G (SM-X716) support is experimental (no 5G modem in Ubuntu)." ;;
+    *) echo "ERROR: this device is not a supported Galaxy Tab S9 (SM-X710 / SM-X716)! (device: $(getprop ro.product.device), vendor: $(getprop ro.product.vendor.device))"; exit 1 ;;
+esac
 pick_images
 [ -f "$BASE/SHA256SUMS" ] || { echo "ERROR: no $BASE/SHA256SUMS"; exit 1; }
 
