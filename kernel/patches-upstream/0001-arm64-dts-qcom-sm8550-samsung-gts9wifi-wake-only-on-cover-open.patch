@@ -1,0 +1,42 @@
+From: Yunus Emre GECESEFA <ygecesefa@gmail.com>
+Subject: [PATCH] arm64: dts: qcom: sm8550-samsung-gts9wifi: wake only on cover open
+
+The book-cover hall switch (SW_LID, TLMM GPIO107) is marked as a
+wakeup-source without a wakeup-event-action, so gpio-keys arms wakeup
+on both edges. Closing the book cover over an already suspended tablet
+therefore wakes it up again (the screen turns on and userspace suspends
+it again a few seconds later).
+
+Set wakeup-event-action to EV_ACT_DEASSERTED so only opening the cover
+wakes the tablet, matching other Qualcomm lid-switch bindings. Lid
+events while awake are unaffected.
+
+Tested on Samsung Galaxy Tab S9 Wi-Fi (SM-X710).
+
+Fixes: 095234e83745 ("arm64: dts: qcom: sm8550: Add support for Samsung Galaxy Tab S9 Wi-Fi")
+Signed-off-by: Yunus Emre GECESEFA <ygecesefa@gmail.com>
+---
+ arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts b/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
+@@ -9,6 +9,7 @@
+ /dts-v1/;
+ 
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/gpio-keys.h>
+ #include <dt-bindings/input/input.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+@@ -67,6 +68,7 @@
+ 			gpios = <&tlmm 107 GPIO_ACTIVE_LOW>;
+ 			debounce-interval = <50>;
+ 			wakeup-source;
++			wakeup-event-action = <EV_ACT_DEASSERTED>;
+ 		};
+ 	};
+ 
+-- 
+2.47.0
