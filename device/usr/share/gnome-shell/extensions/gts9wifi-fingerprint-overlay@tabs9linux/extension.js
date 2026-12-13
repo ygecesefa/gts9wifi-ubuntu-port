@@ -17,6 +17,7 @@ import {visualState, lightRequest, lightRelease} from './visualState.js';
 import {keyboardCovers} from './keyboardGuard.js';
 import {AuthKeyboard, isTypingKeyboard} from './authKeyboard.js';
 import {KeyboardEventGuard} from './keyboardEvents.js';
+import {EnrollProgress, ringGeometry} from './enrollProgress.js';
 import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 
 const BUS_NAME = 'io.github.ygecesefa.Gts9wifiFingerprintOverlay';
@@ -34,6 +35,9 @@ const LIGHT_RELEASE = '/run/gts9wifi-fingerprint/last-release';
 const SHADE_COMPENSATION = false;
 const UI_BUS_NAME = 'io.github.ygecesefa.Gts9wifiFingerprintUI';
 const UI_PATH = '/io/github/ygecesefa/Gts9wifiFingerprintUI';
+const FPRINT_BUS_NAME = 'net.reactivated.Fprint';
+const FPRINT_DEVICE_IFACE = 'net.reactivated.Fprint.Device';
+const CAIRO_LINE_CAP_ROUND = 1;
 const INTERFACE = `
 <node>
   <interface name="io.github.ygecesefa.Gts9wifiFingerprintOverlay">
@@ -103,6 +107,23 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._lastLightGateMs = null;
         this._presentWatcher = null;
         this._presentWatcherId = 0;
+        this._enroll = new EnrollProgress();
+        this._enrollDevicePath = null;
+        this._enrollAnimId = 0;
+        this._enrollAnimLastUs = 0;
+        this._enrollHoldId = 0;
+        this._enrollRing = new St.DrawingArea({
+            style_class: 'gts9wifi-fingerprint-enroll-ring',
+            reactive: false,
+            visible: false,
+        });
+        this._enrollRing.connect('repaint', area => this._repaintEnrollRing(area));
+        this._enrollBadge = new St.Label({
+            text: '',
+            style_class: 'gts9wifi-fingerprint-enroll-badge',
+            reactive: false,
+            visible: false,
+        });
         this._shade = new St.Widget({
             style_class: 'gts9wifi-fingerprint-shade',
             reactive: false,
@@ -132,9 +153,15 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         // password field, accessibility controls, keyboard or cancel button.
         Main.layoutManager.addTopChrome(this._shade,
             {trackFullscreen: true, affectsInputRegion: false});
+        // Progress ring sits strictly outside the sensor target and beneath the
+        // white target circle so it never alters optical HBM capture.
+        Main.layoutManager.addTopChrome(this._enrollRing,
+            {trackFullscreen: true, affectsInputRegion: false});
         // FOD contacts are consumed by Goodix, not by a Shell actor. Keep every
         // overlay element out of input picking, including during GDM handoff.
         Main.layoutManager.addTopChrome(this._actor,
+            {trackFullscreen: true, affectsInputRegion: false});
+        Main.layoutManager.addTopChrome(this._enrollBadge,
             {trackFullscreen: true, affectsInputRegion: false});
         Main.layoutManager.addTopChrome(this._feedback,
             {trackFullscreen: true, affectsInputRegion: false});
@@ -142,7 +169,9 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         // flag. Authentication must be the only thing that makes either actor
         // visible.
         this._shade.hide();
+        this._enrollRing.hide();
         this._actor.hide();
+        this._enrollBadge.hide();
         this._feedback.hide();
         this._feedback.connect('notify::visible', () => {
             if (!this._canShowTarget() || GLib.get_monotonic_time() >= this._feedbackUntil)
@@ -160,6 +189,13 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             'org.gnome.Mutter.DisplayConfig', 'org.gnome.Mutter.DisplayConfig',
             'MonitorsChanged', '/org/gnome/Mutter/DisplayConfig', null,
             Gio.DBusSignalFlags.NONE, () => this._refreshMonitor());
+        // Read-only observation of fprintd enrollment progress signals so the
+        // optical target renders an animated progress ring during enrollment.
+        this._enrollSignalId = Gio.DBus.system.signal_subscribe(
+            FPRINT_BUS_NAME, FPRINT_DEVICE_IFACE, 'EnrollStatus',
+            null, null, Gio.DBusSignalFlags.NONE,
+            (_conn, _sender, objectPath, _iface, _signal, params) =>
+                this._onEnrollStatus(objectPath, params));
 
         this._busId = Gio.bus_own_name(
             Gio.BusType.SESSION,
@@ -223,11 +259,22 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             Gio.DBus.session.signal_unsubscribe(this._displayChangedId);
             this._displayChangedId = 0;
         }
+        if (this._enrollSignalId) {
+            Gio.DBus.system.signal_unsubscribe(this._enrollSignalId);
+            this._enrollSignalId = 0;
+        }
+        this._resetEnrollVisuals();
         if (this._monitorsChangedId) {
             Main.layoutManager.disconnect(this._monitorsChangedId);
             this._monitorsChangedId = 0;
         }
         this._shadeFadeGeneration++;
+        this._enrollRing?.destroy();
+        this._enrollRing = null;
+        this._enrollBadge?.destroy();
+        this._enrollBadge = null;
+        this._enroll = null;
+        this._enrollDevicePath = null;
         this._actor?.destroy();
         this._actor = null;
         this._icon = null;
@@ -281,6 +328,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._shade.remove_all_transitions?.();
         this._actor.hide();
         this._shade.hide();
+        if (!this._enroll?.isHolding(GLib.get_monotonic_time()))
+            this._resetEnrollVisuals();
         this._dbus?.emit_property_changed(
             'Visible', new GLib.Variant('b', false));
     }
@@ -691,7 +740,7 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         // Read-only state for intermittent post-login input failures. No key
         // contents, finger images, credentials, user names or auth answers.
         return JSON.stringify({
-            version: 25,
+            version: 26,
             nativeGatesUsed: this._nativeGatesUsed ?? 0,
             fallbackGatesUsed: this._fallbackGatesUsed ?? 0,
             lastLightGateMs: this._lastLightGateMs ?? null,
@@ -713,6 +762,9 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             targetVisible: Boolean(this._actor?.visible),
             targetReactive: Boolean(this._actor?.reactive),
             shadeVisible: Boolean(this._shade?.visible),
+            enrollRingVisible: Boolean(this._enrollRing?.visible),
+            enrollStagesPassed: this._enroll?.stagesPassed ?? 0,
+            enrollStagesTotal: this._enroll?.stagesTotal ?? 0,
             uiAllowed: this._uiAllowed,
         });
     }
@@ -782,6 +834,7 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         else
             this._actor.hide();
         this._requestLightPresentation(request ?? 0);
+        this._updateEnrollVisuals();
         this._updateFeedback();
     }
 
@@ -849,6 +902,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._displayRequest = request;
         this._panel = null;
         this._actor?.hide();
+        this._enrollRing?.hide();
+        this._enrollBadge?.hide();
         Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig',
             '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig',
             'GetCurrentState', null, null, Gio.DBusCallFlags.NONE, 2000,
@@ -886,6 +941,21 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._actor.set_size(target.width, target.height);
         this._actor.set_position(target.x, target.y);
         this._icon.icon_size = Math.round(Math.min(target.width, target.height) * 0.68);
+        const ring = ringGeometry(target);
+        if (ring && this._enrollRing && this._enrollBadge) {
+            this._enrollRing.set_position(ring.x, ring.y);
+            this._enrollRing.set_size(ring.width, ring.height);
+            const badgeWidth = Math.min(168, monitor.width - 16);
+            const badgeX = Math.max(monitor.x + 8, Math.min(
+                monitor.x + monitor.width - badgeWidth - 8,
+                Math.round(target.x + target.width / 2 - badgeWidth / 2)));
+            const aboveY = ring.y - 42;
+            const belowY = ring.y + ring.height + 10;
+            const badgeY = aboveY >= monitor.y + 8
+                ? aboveY : Math.min(monitor.y + monitor.height - 40, belowY);
+            this._enrollBadge.set_width(badgeWidth);
+            this._enrollBadge.set_position(badgeX, badgeY);
+        }
         const labelWidth = Math.min(280, monitor.width - 16);
         this._feedback.set_width(labelWidth);
         this._feedback.set_position(
@@ -954,13 +1024,209 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
     }
 
     _enforceInactive() {
-        if (!this._canShowTarget())
+        if (!this._canShowTarget()) {
             this._actor?.hide();
+            this._enrollRing?.hide();
+            this._enrollBadge?.hide();
+        }
         if (!this._illuminated || !this._active)
             this._shade?.hide();
         if (!this._active) {
             this._actor?.hide();
             this._shade?.hide();
+            if (!this._enroll?.isHolding(GLib.get_monotonic_time())) {
+                this._enrollRing?.hide();
+                this._enrollBadge?.hide();
+            }
+        }
+    }
+
+    _onEnrollStatus(objectPath, params) {
+        if (!this._enroll || Main.sessionMode.isGreeter || Main.screenShield?.locked)
+            return;
+        let result = '';
+        let done = false;
+        try {
+            [result, done] = params.deep_unpack();
+        } catch (error) {
+            console.error(`GTS9WIFI enroll status unpack failed: ${error.message}`);
+            return;
+        }
+        if (objectPath && objectPath !== this._enrollDevicePath) {
+            this._enrollDevicePath = objectPath;
+            this._queryEnrollStages(objectPath);
+        }
+        const nowUs = GLib.get_monotonic_time();
+        this._enroll.onSignal(result, done, nowUs);
+        this._position();
+        this._updateEnrollVisuals();
+        this._startEnrollAnim();
+        this._scheduleEnrollHold(nowUs);
+    }
+
+    _queryEnrollStages(objectPath) {
+        const lifetime = this._displayCancellable;
+        Gio.DBus.system.call(
+            FPRINT_BUS_NAME,
+            objectPath,
+            'org.freedesktop.DBus.Properties',
+            'Get',
+            new GLib.Variant('(ss)', [FPRINT_DEVICE_IFACE, 'num-enroll-stages']),
+            null,
+            Gio.DBusCallFlags.NONE,
+            1000,
+            lifetime,
+            (connection, res) => {
+                if (this._displayCancellable !== lifetime || !this._enroll)
+                    return;
+                try {
+                    const reply = connection.call_finish(res).deep_unpack();
+                    const stages = Number(reply[0]?.deep_unpack?.() ?? reply[0]);
+                    if (this._enroll.setStagesTotal(stages)) {
+                        this._updateEnrollVisuals();
+                        this._startEnrollAnim();
+                    }
+                } catch (_) {
+                    // Keep DEFAULT_ENROLL_STAGES (17) if property read fails.
+                }
+            });
+    }
+
+    _updateEnrollVisuals() {
+        if (!this._enroll || !this._enrollRing || !this._enrollBadge)
+            return;
+        const nowUs = GLib.get_monotonic_time();
+        const showRing = this._enroll.active && this._canShowTarget() &&
+            !Main.sessionMode.isGreeter && !Main.screenShield?.locked &&
+            (this._active || this._enroll.isHolding(nowUs));
+        if (!showRing) {
+            this._enrollRing.hide();
+            this._enrollBadge.hide();
+            return;
+        }
+        this._enrollRing.show();
+        this._enrollRing.queue_repaint();
+        const text = this._enroll.badgeText();
+        if (text) {
+            this._enrollBadge.text = text;
+            this._enrollBadge.show();
+        } else {
+            this._enrollBadge.hide();
+        }
+    }
+
+    _startEnrollAnim() {
+        if (this._enrollAnimId || !this._enroll?.active)
+            return;
+        this._enrollAnimLastUs = GLib.get_monotonic_time();
+        this._enrollAnimId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+            if (!this._enroll?.active || !this._enrollRing) {
+                this._enrollAnimId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const nowUs = GLib.get_monotonic_time();
+            const dtMs = (nowUs - this._enrollAnimLastUs) / 1000;
+            this._enrollAnimLastUs = nowUs;
+            const {changed, needsFrame} = this._enroll.step(dtMs, nowUs);
+            if (changed)
+                this._updateEnrollVisuals();
+            if (!needsFrame) {
+                this._enrollAnimId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopEnrollAnim() {
+        if (this._enrollAnimId) {
+            GLib.source_remove(this._enrollAnimId);
+            this._enrollAnimId = 0;
+        }
+    }
+
+    _scheduleEnrollHold(nowUs) {
+        if (this._enrollHoldId) {
+            GLib.source_remove(this._enrollHoldId);
+            this._enrollHoldId = 0;
+        }
+        if (!this._enroll?.holdUntil)
+            return;
+        const delayMs = Math.max(50, Math.ceil((this._enroll.holdUntil - nowUs) / 1000));
+        this._enrollHoldId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._enrollHoldId = 0;
+            this._resetEnrollVisuals();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _resetEnrollVisuals() {
+        this._stopEnrollAnim();
+        if (this._enrollHoldId) {
+            GLib.source_remove(this._enrollHoldId);
+            this._enrollHoldId = 0;
+        }
+        this._enroll?.reset();
+        this._enrollRing?.hide();
+        this._enrollBadge?.hide();
+    }
+
+    _repaintEnrollRing(area) {
+        const cr = area.get_context();
+        try {
+            if (!this._enroll?.active)
+                return;
+            const [width, height] = area.get_surface_size();
+            if (width <= 0 || height <= 0)
+                return;
+            const cx = width / 2;
+            const cy = height / 2;
+            const stroke = Math.max(5, Math.round(Math.min(width, height) * 0.044));
+            const radius = Math.min(width, height) / 2 - stroke / 2 - 4;
+            if (radius <= 2)
+                return;
+
+            const colors = this._enroll.ringColors();
+            const progress = Math.max(0, Math.min(1, this._enroll.displayProgress));
+            const pulse = Math.max(0, Math.min(1, this._enroll.pulse));
+            const startAngle = -Math.PI / 2;
+            const endAngle = startAngle + progress * Math.PI * 2;
+
+            cr.setLineCap(CAIRO_LINE_CAP_ROUND);
+
+            // Soft dark halo so the ring stays legible on bright white dialogs.
+            cr.setLineWidth(stroke + 4);
+            cr.setSourceRGBA(...colors.backdrop);
+            cr.arc(cx, cy, radius, 0, Math.PI * 2);
+            cr.stroke();
+
+            // Subtle base track around the sensor circle.
+            cr.setLineWidth(stroke);
+            cr.setSourceRGBA(...colors.track);
+            cr.arc(cx, cy, radius, 0, Math.PI * 2);
+            cr.stroke();
+
+            // Subtle glow burst on stage pass / retry / completion.
+            if (pulse > 0.01) {
+                const [gr, gg, gb, ga] = colors.glow;
+                cr.setLineWidth(stroke + 6 * pulse);
+                cr.setSourceRGBA(gr, gg, gb, ga * pulse);
+                if (progress > 0.005)
+                    cr.arc(cx, cy, radius, startAngle, endAngle);
+                else
+                    cr.arc(cx, cy, radius, 0, Math.PI * 2);
+                cr.stroke();
+            }
+
+            // Animated foreground progress arc.
+            if (progress > 0.005) {
+                cr.setLineWidth(stroke + 1.5 * pulse);
+                cr.setSourceRGBA(...colors.arc);
+                cr.arc(cx, cy, radius, startAngle, endAngle);
+                cr.stroke();
+            }
+        } finally {
+            cr.$dispose();
         }
     }
 

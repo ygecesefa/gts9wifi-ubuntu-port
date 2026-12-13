@@ -26,3 +26,14 @@
   font-size: 14px;
   text-align: center;
 }
+
+.gts9wifi-fingerprint-enroll-badge {
+  color: white;
+  background-color: rgba(20, 24, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
