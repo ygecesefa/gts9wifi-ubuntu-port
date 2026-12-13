@@ -86,7 +86,11 @@ export class TouchRightClick {
             this._disconnectStage();
             return;
         }
-        this._ensureRipple();
+        try {
+            this._ensureRipple();
+        } catch (error) {
+            console.error(`GTS9WIFI touch ripple init failed: ${error.message}`);
+        }
         this._connectStage();
     }
 
@@ -119,11 +123,11 @@ export class TouchRightClick {
             visible: false,
             width: RIPPLE_SIZE,
             height: RIPPLE_SIZE,
-            pivot_point: {x: 0.5, y: 0.5},
             style: `border-radius: ${RIPPLE_SIZE / 2}px;` +
                 'border: 3px solid rgba(56, 189, 248, 0.92);' +
                 'background-color: rgba(56, 189, 248, 0.16);',
         });
+        this._ripple.set_pivot_point(0.5, 0.5);
         Main.layoutManager.addTopChrome(this._ripple,
             {trackFullscreen: true, affectsInputRegion: false});
         this._ripple.hide();
@@ -152,8 +156,10 @@ export class TouchRightClick {
     _isTouchscreenEvent(event) {
         const device = event.get_device?.();
         if (!device)
-            return false;
-        return device.get_device_type() === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE;
+            return true;
+        const dtype = device.get_device_type();
+        return dtype === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE ||
+            dtype === Clutter.InputDeviceType.POINTER_DEVICE;
     }
 
     _isInKeyboardBox(x, y) {
@@ -180,7 +186,8 @@ export class TouchRightClick {
             return Clutter.EVENT_PROPAGATE;
 
         const seq = event.get_event_sequence?.();
-        const slot = seq ? seq.get_slot() : 0;
+        const slot = typeof seq?.get_slot === 'function'
+            ? seq.get_slot() : String(seq ?? 0);
         const [x, y] = event.get_coords();
         const nowMs = Math.floor(GLib.get_monotonic_time() / 1000);
         const type = event.type();
