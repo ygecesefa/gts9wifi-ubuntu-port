@@ -5,8 +5,24 @@
         "Value": true,
         "Status": "default"
       },
+      "widget.wayland.vsync.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "layout.frame_rate": {
+        "Value": 120,
+        "Status": "default"
+      },
+      "gfx.webrender.max-partial-present-rects": {
+        "Value": 0,
+        "Status": "default"
+      },
       "apz.overscroll.enabled": {
         "Value": true,
+        "Status": "default"
+      },
+      "apz.frame_delay.enabled": {
+        "Value": false,
         "Status": "default"
       }
     }

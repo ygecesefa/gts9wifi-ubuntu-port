@@ -2,5 +2,6 @@
 # on-screen keyboard through Wayland text-input-v3, which it leaves off by
 # default: without these flags tapping a text field does not open the keyboard.
 # Use Turnip ANGLE/Vulkan on Wayland to avoid Freedreno OpenGL visual corruption
-# and gradient/tiling artefacts on Adreno 740 (see docs/chromium-vulkan-rendering.md).
-CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --use-angle=vulkan --enable-wayland-ime --wayland-text-input-version=3"
+# and gradient/tiling artefacts on Adreno 740 (see docs/chromium-vulkan-rendering.md),
+# and enable Wayland external BeginFrame pacing for smoother 120 Hz video cadence.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --use-angle=vulkan --enable-features=kWaylandExternalBeginFrameSource --enable-wayland-ime --wayland-text-input-version=3"

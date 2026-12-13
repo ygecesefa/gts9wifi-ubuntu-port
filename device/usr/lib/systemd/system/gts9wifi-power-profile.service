@@ -14,7 +14,7 @@ ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 ReadWritePaths=/sys/devices/system/cpu/cpufreq
 
 [Install]

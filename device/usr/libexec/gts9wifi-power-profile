@@ -11,14 +11,19 @@ each CPU policy's scaling_max_freq without polling:
   - balanced / performance: restore each cluster's full hardware maximum.
 """
 from pathlib import Path
+import shutil
 import signal
+import subprocess
 import sys
 
 from gi.repository import Gio, GLib
 
 CPUFREQ = Path('/sys/devices/system/cpu/cpufreq')
+NET_CLASS = Path('/sys/class/net')
+PROC = Path('/proc')
 NAME = 'net.hadess.PowerProfiles'
 OBJECT = '/net/hadess/PowerProfiles'
+COMPOSITOR_UCLAMP_MIN = 350
 
 # Target caps (kHz) in power-saver mode; matched to the closest available OPP
 # <= target so the policy works across SM8550 kernel/OPP revisions.
@@ -54,6 +59,46 @@ def discover_policies():
     return policies
 
 
+def set_wifi_powersave(enable):
+    iw = shutil.which('iw') or '/usr/sbin/iw'
+    mode = 'on' if enable else 'off'
+    for iface in sorted(NET_CLASS.iterdir()):
+        if not (iface / 'wireless').is_dir():
+            continue
+        subprocess.run(
+            [iw, 'dev', iface.name, 'set', 'power_save', mode],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def find_gnome_shell_pids():
+    pids = []
+    for entry in PROC.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid < 1000:
+                continue
+            if (entry / 'comm').read_text().strip() == 'gnome-shell':
+                pids.append(entry.name)
+        except OSError:
+            continue
+    return pids
+
+
+def set_compositor_uclamp(min_util):
+    uclampset = shutil.which('uclampset') or '/usr/bin/uclampset'
+    if not Path(uclampset).exists():
+        return True
+    pids = find_gnome_shell_pids()
+    if not pids:
+        return False
+    for pid in pids:
+        subprocess.run(
+            [uclampset, '-a', '-p', pid, '-m', str(min_util)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return True
+
+
 def main():
     policies = discover_policies()
     if not policies:
@@ -65,8 +110,29 @@ def main():
     last_written = {}
     failed = False
     loop = GLib.MainLoop()
+    uclamp_retry_id = 0
+    uclamp_retries_left = 0
+    current_uclamp = COMPOSITOR_UCLAMP_MIN
+
+    def cancel_uclamp_retry():
+        nonlocal uclamp_retry_id
+        if uclamp_retry_id:
+            GLib.source_remove(uclamp_retry_id)
+            uclamp_retry_id = 0
+
+    def retry_uclamp():
+        nonlocal uclamp_retry_id, uclamp_retries_left
+        if set_compositor_uclamp(current_uclamp):
+            uclamp_retry_id = 0
+            return GLib.SOURCE_REMOVE
+        uclamp_retries_left -= 1
+        if uclamp_retries_left <= 0:
+            uclamp_retry_id = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
 
     def apply(profile):
+        nonlocal current_uclamp, uclamp_retry_id, uclamp_retries_left
         if profile == 'power-saver':
             saver = True
         elif profile in ('balanced', 'performance'):
@@ -81,7 +147,13 @@ def main():
                 max_file.write_text(freq + '\n')
             last_written[name] = freq
             applied.append(f'{name}={freq}')
-        print(f'power profile={profile}: {" ".join(applied)}', flush=True)
+        set_wifi_powersave(saver)
+        current_uclamp = 0 if saver else COMPOSITOR_UCLAMP_MIN
+        cancel_uclamp_retry()
+        if not set_compositor_uclamp(current_uclamp):
+            uclamp_retries_left = 15
+            uclamp_retry_id = GLib.timeout_add_seconds(2, retry_uclamp)
+        print(f'power profile={profile}: {" ".join(applied)} wifi_ps={"on" if saver else "off"} shell_uclamp={current_uclamp}', flush=True)
 
     def refresh(proxy, *_args):
         nonlocal failed
@@ -99,6 +171,25 @@ def main():
         Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, NAME, OBJECT, NAME, None)
     proxy.connect('g-properties-changed', refresh)
     proxy.connect('notify::g-name-owner', refresh)
+
+    # Re-apply compositor uclamp if a new graphical user session starts later
+    # (e.g. after GDM login or session restart).
+    def schedule_uclamp_retry(*_args):
+        cancel_uclamp_retry()
+        if not set_compositor_uclamp(current_uclamp):
+            nonlocal uclamp_retries_left, uclamp_retry_id
+            uclamp_retries_left = 15
+            uclamp_retry_id = GLib.timeout_add_seconds(2, retry_uclamp)
+
+    try:
+        sys_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        sys_bus.signal_subscribe(
+            'org.freedesktop.login1', 'org.freedesktop.login1.Manager',
+            'SessionNew', '/org/freedesktop/login1', None,
+            Gio.DBusSignalFlags.NONE, schedule_uclamp_retry)
+    except GLib.Error:
+        pass
+
     if proxy.get_name_owner() is None:
         apply('balanced')
     else:
@@ -108,6 +199,8 @@ def main():
 
     def stop():
         try:
+            cancel_uclamp_retry()
+            set_compositor_uclamp(0)
             for name, (p, _) in policies.items():
                 max_file = p / 'scaling_max_freq'
                 if name in last_written and max_file.read_text().strip() == last_written[name]:
