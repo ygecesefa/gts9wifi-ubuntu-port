@@ -210,6 +210,12 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             null
         );
         this._refreshMonitor();
+        if (GLib.file_test('/run/gts9wifi-fingerprint', GLib.FileTest.IS_DIR))
+            this._startVisualMonitor();
+        this._sessionModeId = Main.sessionMode.connect('updated', () => {
+            this._syncAuthKeyboard();
+            this._updatePanelPollRate();
+        });
         this._startPanelPoll();
     }
 
@@ -238,6 +244,10 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             this._initialHideId = 0;
         }
         this._active = false;
+        if (this._sessionModeId) {
+            Main.sessionMode.disconnect(this._sessionModeId);
+            this._sessionModeId = 0;
+        }
         this._stopPanelPoll();
         this._stopVisualMonitor();
         this._authKeyboard?.destroy();
@@ -319,7 +329,6 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._stopSafetyTimeout();
         this._stopHidePoll();
         this._stopBrightnessPoll();
-        this._stopVisualMonitor();
         this._shadeFadeGeneration++;
         this._shadeReleaseToken = 0;
         this._shadeReady = false;
@@ -366,11 +375,13 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
 
     _visualState() {
         let lease = '';
-        try {
-            const [, bytes] = Gio.File.new_for_path(ACTIVE_LEASE).load_contents(null);
-            lease = new TextDecoder().decode(bytes);
-        } catch (_) {
-            // Normally absent when fprintd is idle or not running.
+        if (GLib.file_test(ACTIVE_LEASE, GLib.FileTest.EXISTS)) {
+            try {
+                const [, bytes] = Gio.File.new_for_path(ACTIVE_LEASE).load_contents(null);
+                lease = new TextDecoder().decode(bytes);
+            } catch (_) {
+                // Race with fprintd removing the lease.
+            }
         }
         const now = GLib.get_monotonic_time();
         const hbm = this._panelFodActive();
@@ -407,6 +418,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
     }
 
     _lightRequest() {
+        if (!GLib.file_test(LIGHT_REQUEST, GLib.FileTest.EXISTS))
+            return 0;
         try {
             const [, bytes] = Gio.File.new_for_path(LIGHT_REQUEST).load_contents(null);
             return lightRequest(new TextDecoder().decode(bytes), GLib.get_monotonic_time());
@@ -416,6 +429,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
     }
 
     _lightRelease() {
+        if (!GLib.file_test(LIGHT_RELEASE, GLib.FileTest.EXISTS))
+            return 0;
         try {
             const [, bytes] = Gio.File.new_for_path(LIGHT_RELEASE).load_contents(null);
             return lightRelease(new TextDecoder().decode(bytes), GLib.get_monotonic_time());
@@ -692,15 +707,18 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
     }
 
     _syncAuthKeyboardState() {
-        const now = GLib.get_monotonic_time();
-        if (this._keyboardsDirty || now >= this._keyboardsNextScan) {
-            this._keyboardsDirty = false;
-            this._keyboardsNextScan = now + 1_000_000;
-            this._physicalKeyboard = this._scanPhysicalKeyboards();
+        const authenticating = Boolean(Main.sessionMode.isGreeter || Main.screenShield?.locked);
+        if (authenticating) {
+            const now = GLib.get_monotonic_time();
+            if (this._keyboardsDirty || now >= this._keyboardsNextScan) {
+                this._keyboardsDirty = false;
+                this._keyboardsNextScan = now + 1_000_000;
+                this._physicalKeyboard = this._scanPhysicalKeyboards();
+            }
         }
         this._authKeyboard?.sync({
             active: this._session?.Active,
-            authenticating: Main.sessionMode.isGreeter || Main.screenShield?.locked,
+            authenticating,
             panelPresent: Boolean(this._panel),
             physicalKeyboard: this._physicalKeyboard,
         });
@@ -740,7 +758,7 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         // Read-only state for intermittent post-login input failures. No key
         // contents, finger images, credentials, user names or auth answers.
         return JSON.stringify({
-            version: 26,
+            version: 27,
             nativeGatesUsed: this._nativeGatesUsed ?? 0,
             fallbackGatesUsed: this._fallbackGatesUsed ?? 0,
             lastLightGateMs: this._lastLightGateMs ?? null,
@@ -801,22 +819,37 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             });
     }
 
-    _startPanelPoll() {
-        if (this._panelPollId)
-            return;
+    _needsFastPoll() {
+        return Boolean(this._active || this._hbmMode ||
+            Main.sessionMode.isGreeter || Main.screenShield?.locked);
+    }
 
+    _updatePanelPollRate() {
+        const wantMs = this._needsFastPoll() ? 50 : 450;
+        if (this._panelPollId && this._panelPollMs === wantMs)
+            return;
+        this._stopPanelPoll();
+        this._panelPollMs = wantMs;
         // The root-owned lease shows the waiting icon without raising HBM.
         // Actual panel state alone controls the circle and compensation.
-        // Physical contact arrives through Goodix, which suppresses ordinary
-        // touch events in the sensor region: no Shell click is required.
+        // While unlocked and idle, Gio.FileMonitor watches /run/gts9wifi-fingerprint
+        // for instant wakeup while a 450 ms heartbeat renews the 1.5 s UI lease
+        // without causing 20 Hz main-thread compositor jitter.
         this._panelPollId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, 50, () => {
+            GLib.PRIORITY_DEFAULT, wantMs, () => {
+                const fast = this._needsFastPoll();
                 this._syncAuthKeyboard();
                 this._pulseAvailability();
-                this._refreshPanelFod();
+                if (fast)
+                    this._refreshPanelFod();
                 this._syncVisualState();
+                this._updatePanelPollRate();
                 return GLib.SOURCE_CONTINUE;
             });
+    }
+
+    _startPanelPoll() {
+        this._updatePanelPollRate();
     }
 
     _syncVisualState() {
@@ -827,6 +860,8 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
             this._finishHide();
         if (active && !this._visualMonitor && !this._visualMonitorFailed)
             this._startVisualMonitor();
+        if (active)
+            this._refreshPanelFod();
         if (active && illuminated !== this._illuminated)
             this._setIllumination(illuminated);
         if (active && this._canShowTarget())
@@ -836,6 +871,7 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         this._requestLightPresentation(request ?? 0);
         this._updateEnrollVisuals();
         this._updateFeedback();
+        this._updatePanelPollRate();
     }
 
     _startVisualMonitor() {
@@ -867,6 +903,7 @@ export default class Gts9wifiFingerprintOverlay extends Extension {
         if (this._panelPollId) {
             GLib.source_remove(this._panelPollId);
             this._panelPollId = 0;
+            this._panelPollMs = 0;
         }
     }
 
