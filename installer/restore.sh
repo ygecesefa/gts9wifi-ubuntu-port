@@ -24,7 +24,20 @@ W=/tmp/gts9w-restore
 TOOL=${GTS9W_TOOL:?started by update-binary}
 SET=${GTS9W_SET:-android}
 BB=/dev/block/by-name
-SD=/dev/block/mmcblk1
+SD=""
+for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+	[ -f "$_d/device/type" ] || continue
+	if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
+		_name=${_d##*/}
+		[ -b "/dev/block/$_name" ] && { SD="/dev/block/$_name"; break; }
+	fi
+done
+if [ -z "$SD" ]; then
+	for _cand in /dev/block/mmcblk1 /dev/block/mmcblk0; do
+		[ -b "$_cand" ] && { SD="$_cand"; break; }
+	done
+fi
+[ -n "$SD" ] || SD=/dev/block/mmcblk1
 
 ui() { printf 'ui_print %s\nui_print\n' "$*" >> /proc/self/fd/$OUTFD; }
 fail() {

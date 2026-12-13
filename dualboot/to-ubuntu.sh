@@ -41,22 +41,132 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The card's FAT partition GTS9W_BACK (v0.2.0-pre3 layout and later).  Android's
-# vold usually has it mounted already; otherwise mount it here.
+# Locate the microSD block device dynamically (mmcblk0 on some Samsung stock
+# kernels, mmcblk1 on mainline/LineageOS/recovery; never internal UFS sd*).
+find_sd_name() {
+    for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+        [ -f "$_d/device/type" ] || continue
+        if [ "$(cat "$_d/device/type" 2>/dev/null || true)" = SD ]; then
+            _name=${_d##*/}
+            [ -b "/dev/block/$_name" ] && { echo "$_name"; return 0; }
+        fi
+    done
+    return 1
+}
+
+find_sd_part() {
+    _sd=$(find_sd_name) || return 1
+    _label=$1
+    for _p in /dev/block/${_sd}p[0-9]*; do
+        [ -b "$_p" ] || continue
+        if blkid "$_p" 2>/dev/null | grep -Eq "^$_p:.*(LABEL|LABEL_FATBOOT)=\"$_label\""; then
+            echo "$_p"
+            return 0
+        fi
+    done
+    for _p in /dev/block/${_sd}p[0-9]*; do
+        [ -b "$_p" ] || continue
+        case "$_label" in
+            GTS9W_BACK)
+                if head -c 87 "$_p" 2>/dev/null | tail -c 16 | grep -a -q '^GTS9W_BACK *FAT32'; then
+                    echo "$_p"
+                    return 0
+                fi
+                ;;
+            GTS9W_ROOT)
+                if head -c 1160 "$_p" 2>/dev/null | tail -c 16 | grep -a -q 'GTS9W_ROOT'; then
+                    echo "$_p"
+                    return 0
+                fi
+                ;;
+        esac
+    done
+    return 1
+}
+
+dev_maj_min() {
+    _base=${1##*/}
+    if [ -r "/sys/class/block/$_base/dev" ]; then
+        cat "/sys/class/block/$_base/dev" 2>/dev/null || true
+        return 0
+    fi
+    _hex=$(stat -L -c '%t %T' "$1" 2>/dev/null || true)
+    [ -n "$_hex" ] || return 1
+    set -- $_hex
+    [ $# = 2 ] && printf '%d:%d\n' $((0x$1)) $((0x$2))
+}
+
+find_mount_entry() {
+    _dev=$1
+    _mfile=$2
+    _need_rw=${3:-1}
+    [ -r "$_mfile" ] || return 1
+    _mm=$(dev_maj_min "$_dev" 2>/dev/null || true)
+    _vdev=""
+    [ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
+    while read -r _mdev _mdir _mfs _mopts _; do
+        if [ "$_mdev" != "$_dev" ] && { [ -z "$_vdev" ] || [ "$_mdev" != "$_vdev" ]; }; then
+            continue
+        fi
+        case "$_mfs" in
+            fuse|fuse.*|sdcardfs) continue ;;
+        esac
+        if [ "$_need_rw" = 1 ]; then
+            case ",$_mopts," in
+                *,rw,*) ;;
+                *) continue ;;
+            esac
+        fi
+        echo "$_mdir $_mfs"
+        return 0
+    done < "$_mfile"
+    return 1
+}
+
+# The card's FAT partition GTS9W_BACK (v0.2.0-pre3 layout and later). Android's
+# vold usually has it mounted already as /dev/block/vold/public:<maj>,<min>
+# (via sdfat on Samsung stock ROM or vfat on LineageOS); reuse that mount or
+# mount with the matching fstype (sdfat -> vfat -> auto).
 open_back() {
     [ -n "$BACK_DIR" ] && return 0
-    back=$(blkid 2>/dev/null | grep 'LABEL="GTS9W_BACK"' | cut -d: -f1 || true)
-    case "$back" in
-        /dev/block/mmcblk1p[0-9]*) ;;
-        *) return 1 ;;
-    esac
-    BACK_DIR=$(grep "^$back " /proc/mounts | cut -d' ' -f2 | head -1 || true)
-    if [ -z "$BACK_DIR" ]; then
-        mkdir -p "$BACK_MNT"
-        mount -t vfat "$back" "$BACK_MNT" || { echo "WARNING: could not mount $back"; return 1; }
-        BACK_DIR=$BACK_MNT; BACK_MOUNTED=1
+    back=$(find_sd_part GTS9W_BACK || true)
+    [ -n "$back" ] || return 1
+    _entry=$(find_mount_entry "$back" /proc/mounts 1 || true)
+    if [ -n "$_entry" ]; then
+        _mdir=${_entry% *}
+        if [ -d "$_mdir" ]; then
+            BACK_DIR=$_mdir
+            BACK_MOUNTED=0
+            return 0
+        fi
     fi
-    return 0
+    _pid1_fs=""
+    _p1=$(find_mount_entry "$back" /proc/1/mounts 0 || true)
+    [ -n "$_p1" ] && _pid1_fs=${_p1##* }
+    _mm=$(dev_maj_min "$back" 2>/dev/null || true)
+    _vdev=""
+    [ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
+    mkdir -p "$BACK_MNT"
+    _srcs="$back"
+    [ -n "$_vdev" ] && [ -b "$_vdev" ] && _srcs="$back $_vdev"
+    for _src in $_srcs; do
+        for _fs in $_pid1_fs sdfat vfat; do
+            [ -n "$_fs" ] || continue
+            if mount -t "$_fs" "$_src" "$BACK_MNT" 2>/dev/null; then
+                BACK_DIR=$BACK_MNT
+                BACK_MOUNTED=1
+                return 0
+            fi
+        done
+        if mount "$_src" "$BACK_MNT" 2>/dev/null; then
+            BACK_DIR=$BACK_MNT
+            BACK_MOUNTED=1
+            return 0
+        fi
+    done
+    rmdir "$BACK_MNT" 2>/dev/null || true
+    echo "WARNING: could not mount $back"
+    return 1
 }
 
 # Hand calib.dat and egoptbds.dat to Ubuntu.  Cards with GTS9W_BACK: into
@@ -85,11 +195,10 @@ copy_fp_calibration() {
         [ -f "$FP_SRC/$f" ] || { echo "WARNING: no $FP_SRC/$f; fingerprint calibration not copied"; return 0; }
     done
     copy_fp_to_back && return 0
-    root=$(blkid 2>/dev/null | grep 'LABEL="GTS9W_ROOT"' | cut -d: -f1 || true)
-    case "$root" in
-        /dev/block/mmcblk1p[0-9]*) ;;
-        *) echo "WARNING: no GTS9W_ROOT on the SD card ($root); calibration not copied"; return 0 ;;
-    esac
+    root=$(find_sd_part GTS9W_ROOT || true)
+    if [ -z "$root" ]; then
+        echo "WARNING: no GTS9W_ROOT on the SD card; calibration not copied"; return 0
+    fi
     if grep -q "^$root " /proc/mounts; then
         echo "WARNING: $root is already mounted; calibration not copied"; return 0
     fi

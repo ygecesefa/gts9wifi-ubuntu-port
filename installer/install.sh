@@ -39,7 +39,11 @@ MODE=${GTS9W_MODE:-recovery}
 TOOL=${GTS9W_TOOL:?started by update-binary or customize.sh}
 LOADER=${GTS9W_LOADER:?started by update-binary or customize.sh}
 BB=/dev/block/by-name
-SD=/dev/block/mmcblk1
+SD=""
+SD_NAME=""
+SD_MAJ=179
+BACK_DIR=""
+BACK_MOUNTED=0
 P=gts9wifi
 FP_SRC=/data/vendor/biometrics/meta
 if [ $MODE = android ]; then
@@ -90,36 +94,124 @@ ask() {
 	fi
 	[ $? = 0 ]
 }
+# Locate the microSD block device dynamically (mmcblk0 on some Samsung stock
+# kernels, mmcblk1 on mainline/LineageOS/recovery; never internal UFS sd*).
+find_sd_name() {
+	for _d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+		[ -f "$_d/device/type" ] || continue
+		if [ "$(cat "$_d/device/type" 2>/dev/null)" = SD ]; then
+			_name=${_d##*/}
+			[ -b "/dev/block/$_name" ] && { echo "$_name"; return 0; }
+		fi
+	done
+	return 1
+}
+dev_maj_min() {
+	_base=${1##*/}
+	if [ -r "/sys/class/block/$_base/dev" ]; then
+		cat "/sys/class/block/$_base/dev" 2>/dev/null
+		return
+	fi
+	_hex=$(stat -L -c '%t %T' "$1" 2>/dev/null) || return 1
+	set -- $_hex
+	[ $# = 2 ] && printf '%d:%d\n' $((0x$1)) $((0x$2))
+}
+find_mount_entry() {
+	_dev=$1
+	_mfile=$2
+	_need_rw=${3:-1}
+	[ -r "$_mfile" ] || return 1
+	_mm=$(dev_maj_min "$_dev" 2>/dev/null)
+	_vdev=""
+	[ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
+	while read -r _mdev _mdir _mfs _mopts _; do
+		if [ "$_mdev" != "$_dev" ] && { [ -z "$_vdev" ] || [ "$_mdev" != "$_vdev" ]; }; then
+			continue
+		fi
+		case "$_mfs" in
+			fuse|fuse.*|sdcardfs) continue ;;
+		esac
+		if [ "$_need_rw" = 1 ]; then
+			case ",$_mopts," in
+				*,rw,*) ;;
+				*) continue ;;
+			esac
+		fi
+		echo "$_mdir $_mfs"
+		return 0
+	done < "$_mfile"
+	return 1
+}
 # Before the card is erased.  Android's vold mounts the card's FAT itself
-# (shown as /dev/block/vold/public:179,N): ask it to let go.
+# (shown as /dev/block/vold/public:<maj>,<min>): ask it to let go.
 release_sd() {
 	if [ $MODE = android ]; then
-		for v in $(sm list-volumes public 2>/dev/null | grep -o 'public:179,[0-9]*'); do
+		for v in $(sm list-volumes public 2>/dev/null | grep -o "public:${SD_MAJ},[0-9]*"); do
 			sm unmount $v
 		done
 		i=0
-		while grep -q '^/dev/block/vold/public:179,' /proc/mounts && [ $i -lt 20 ]; do
+		while grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && [ $i -lt 20 ]; do
 			sleep 0.5; i=$((i + 1))
 		done
-		grep -q '^/dev/block/vold/public:179,' /proc/mounts && fail "Android did not release the SD card"
+		grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && fail "Android did not release the SD card"
 	fi
 	for m in $(grep "^$SD" /proc/mounts | cut -d' ' -f2); do
 		umount "$m" || fail "Could not unmount the SD card: $m"
 	done
 }
-# GTS9W_BACK at $W/back.  After the card was written, Android's vold finds
-# the new FAT partition, checks it (fsck) and mounts it: wait for that, so
-# nothing writes during its fsck.  Mounting the same partition again shares
-# the filesystem with vold's mount.
+# GTS9W_BACK at $BACK_DIR.  After the card was written, Android's vold finds
+# the new FAT partition, checks it (fsck) and mounts it (via sdfat on Samsung
+# stock ROM or vfat on LineageOS): wait for that, so nothing writes during its
+# fsck, then reuse vold's writable mount or mount with sdfat -> vfat -> auto.
 mount_back() {
 	if [ $MODE = android ]; then
 		i=0
-		while ! grep -q '^/dev/block/vold/public:179,' /proc/mounts && [ $i -lt 30 ]; do
+		while ! grep -q "^/dev/block/vold/public:${SD_MAJ}," /proc/mounts && [ $i -lt 30 ]; do
 			sleep 0.5; i=$((i + 1))
 		done
 	fi
+	_part=${SD}p1
+	_entry=$(find_mount_entry "$_part" /proc/mounts 1)
+	if [ -n "$_entry" ]; then
+		_mdir=${_entry% *}
+		if [ -d "$_mdir" ]; then
+			BACK_DIR=$_mdir
+			BACK_MOUNTED=0
+			return 0
+		fi
+	fi
+	_pid1_fs=""
+	_p1=$(find_mount_entry "$_part" /proc/1/mounts 0)
+	[ -n "$_p1" ] && _pid1_fs=${_p1##* }
+	_mm=$(dev_maj_min "$_part" 2>/dev/null)
+	_vdev=""
+	[ -n "$_mm" ] && _vdev="/dev/block/vold/public:${_mm%%:*},${_mm##*:}"
 	mkdir -p $W/back
-	mount -t vfat ${SD}p1 $W/back || fail "Could not mount GTS9W_BACK"
+	_srcs="$_part"
+	[ -n "$_vdev" ] && [ -b "$_vdev" ] && _srcs="$_part $_vdev"
+	for _src in $_srcs; do
+		for _fs in $_pid1_fs sdfat vfat; do
+			[ -n "$_fs" ] || continue
+			if mount -t "$_fs" "$_src" $W/back 2>/dev/null; then
+				BACK_DIR=$W/back
+				BACK_MOUNTED=1
+				return 0
+			fi
+		done
+		if mount "$_src" $W/back 2>/dev/null; then
+			BACK_DIR=$W/back
+			BACK_MOUNTED=1
+			return 0
+		fi
+	done
+	fail "Could not mount GTS9W_BACK ($_part)"
+}
+unmount_back() {
+	if [ "$BACK_MOUNTED" = 1 ] && grep -q " $W/back " /proc/mounts; then
+		umount $W/back
+	fi
+	BACK_DIR=""
+	BACK_MOUNTED=0
 }
 card_has_ubuntu() {
 	[ -b ${SD}p3 ] && head -c 1160 ${SD}p3 | tail -c 16 | grep -a -q GTS9W_ROOT
@@ -135,9 +227,9 @@ put() {
 # Android's own "Android/" (data, media of apps on the card).
 drop_legacy() {
 	for f in boot.img init_boot.img vendor_boot.img dtbo.img SHA256SUMS info.txt; do
-		rm -f $W/back/android/$f
+		rm -f "$BACK_DIR/android/$f"
 	done
-	rmdir $W/back/android 2>/dev/null
+	rmdir "$BACK_DIR/android" 2>/dev/null
 	return 0
 }
 # The calibration lives only in Android's /data/vendor (encrypted for a
@@ -146,10 +238,10 @@ copy_fingerprint() {
 	[ $MODE = android ] || return 0
 	[ -f $FP_SRC/calib.dat ] && [ -f $FP_SRC/egoptbds.dat ] || {
 		ui "No fingerprint calibration in Android ($FP_SRC); skipped."; return 0; }
-	mkdir -p $W/back/fingerprint
-	for f in calib.dat egoptbds.dat; do put $FP_SRC/$f $W/back/fingerprint/$f; done
+	mkdir -p "$BACK_DIR/fingerprint"
+	for f in calib.dat egoptbds.dat; do put $FP_SRC/$f "$BACK_DIR/fingerprint/$f"; done
 	(cd $FP_SRC && sha256sum calib.dat egoptbds.dat) > $W/fp.sums
-	put $W/fp.sums $W/back/fingerprint/SHA256SUMS
+	put $W/fp.sums "$BACK_DIR/fingerprint/SHA256SUMS"
 	ui "Fingerprint calibration copied to the SD card."
 }
 
@@ -200,10 +292,12 @@ case "$model" in
 	*) fail "Only SM-X710 (gts9wifi) and SM-X716 (gts9, experimental) are supported (device: $dev, vendor: $vdev)" ;;
 esac
 
-[ -b $SD ] || fail "No microSD card found ($SD)"
-[ "$(cat /sys/block/mmcblk1/device/type 2>/dev/null)" = SD ] || fail "$SD is not an SD card"
+SD_NAME=$(find_sd_name) || fail "No microSD card found"
+SD=/dev/block/$SD_NAME
+_sd_mm=$(dev_maj_min "$SD" 2>/dev/null)
+[ -n "$_sd_mm" ] && SD_MAJ=${_sd_mm%%:*}
 # A card adopted as internal storage holds Android apps and data.
-grep -qs 'PARTNAME=android_expand' /sys/block/mmcblk1/mmcblk1p*/uevent &&
+grep -qs 'PARTNAME=android_expand' /sys/block/$SD_NAME/${SD_NAME}p*/uevent &&
 	fail "This SD card is used as Android internal storage; nothing was written"
 for name in boot init_boot vendor_boot dtbo; do
 	part=$BB/$name
@@ -284,7 +378,28 @@ rescue_backup() {
 	mkdir -p $W/old $W/rescue/android
 	for p in $SD"p"*; do
 		[ -b "$p" ] || continue
-		for fs in vfat ext4; do
+		_entry=$(find_mount_entry "$p" /proc/mounts 0)
+		if [ -n "$_entry" ]; then
+			_mdir=${_entry% *}
+			if [ -f "$_mdir/android-restore.zip" ]; then
+				for f in SHA256SUMS boot.img init_boot.img vendor_boot.img dtbo.img; do
+					$TOOL extract "$_mdir/android-restore.zip" android/$f $W/rescue/android/$f 2>/dev/null
+				done
+				if take_set $W/rescue/android; then
+					rm -rf $W/rescue
+					ui "Found an earlier Android backup: $p android-restore.zip"
+					return 0
+				fi
+			fi
+			for d in "$_mdir/android" "$_mdir/usr/share/gts9wifi-dualboot/android"; do
+				if take_set "$d"; then
+					rm -rf $W/rescue
+					ui "Found an earlier Android backup: $p"
+					return 0
+				fi
+			done
+		fi
+		for fs in sdfat vfat ext4; do
 			mount -t $fs -o ro "$p" $W/old 2>/dev/null || continue
 			if [ -f $W/old/android-restore.zip ]; then
 				for f in SHA256SUMS boot.img init_boot.img vendor_boot.img dtbo.img; do
@@ -373,11 +488,11 @@ fi
 if [ $keep = 1 ]; then
 	mount_back
 	drop_legacy
-	[ $backup != none ] && put $W/android-restore.zip $W/back/android-restore.zip
+	[ $backup != none ] && put $W/android-restore.zip "$BACK_DIR/android-restore.zip"
 	copy_fingerprint
 	no_boot_zip=0
-	[ -f $W/back/ubuntu-boot.zip ] || no_boot_zip=1
-	umount $W/back
+	[ -f "$BACK_DIR/ubuntu-boot.zip" ] || no_boot_zip=1
+	unmount_back
 	ui ""
 	ui "=============================================="
 	ui " DONE. Ubuntu on the SD card was kept."
@@ -426,7 +541,7 @@ i=0
 while [ ! -b ${SD}p3 ] && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
 for n in 1 2 3; do
 	[ -b ${SD}p$n ] && continue
-	d=$(cat /sys/block/mmcblk1/mmcblk1p$n/dev 2>/dev/null) || continue
+	d=$(cat /sys/block/$SD_NAME/${SD_NAME}p$n/dev 2>/dev/null) || continue
 	mknod ${SD}p$n b ${d%%:*} ${d##*:}
 done
 [ -b ${SD}p1 ] && [ -b ${SD}p3 ] || fail "SD partitions did not appear; boot partitions NOT changed"
@@ -446,11 +561,11 @@ make_switch_zip $W/ubuntu-boot.zip ubuntu $W/ubuntu
 ui "ubuntu-boot.zip created and verified."
 
 mount_back
-put $W/ubuntu-boot.zip $W/back/ubuntu-boot.zip
+put $W/ubuntu-boot.zip "$BACK_DIR/ubuntu-boot.zip"
 rm -f $W/ubuntu-boot.zip
-[ $backup != none ] && put $W/android-restore.zip $W/back/android-restore.zip
+[ $backup != none ] && put $W/android-restore.zip "$BACK_DIR/android-restore.zip"
 copy_fingerprint
-umount $W/back
+unmount_back
 ui "Switch zips written to the SD card (GTS9W_BACK)."
 
 # ---- 6. Ubuntu boot images ---------------------------------------------------
