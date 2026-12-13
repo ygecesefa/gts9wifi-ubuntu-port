@@ -1,9 +1,11 @@
 #!/bin/bash
-# Build the two bionic LD_PRELOAD shims, without an NDK:
-# liblog_capture.so (Android log -> stderr) and libvmmem_shim.so (libspcom's
-# mem_buf calls, done by the kernel heap here).
+# Build the three bionic LD_PRELOAD shims, without an NDK:
+# liblog_capture.so (Android log -> stderr), libvmmem_shim.so (libspcom's
+# mem_buf calls, done by the kernel heap here), and libwakelock_shim.so
+# (no-op Android wakelocks so spdaemon does not enter libbinder's
+# WaitForProperty spin loop on newer Android builds).
 #
-#   build-liblog-capture.sh LIBC_SO|stub OUT_SO   (libvmmem_shim.so goes next to it)
+#   build-liblog-capture.sh LIBC_SO|stub OUT_SO   (other shims go next to it)
 #
 # "stub" links against a generated libc.so that only declares the four
 # symbols used (write, snprintf, vsnprintf, abort) in bionic's LIBC version
@@ -38,3 +40,7 @@ clang --target=aarch64-linux-android29 -O2 -fPIC -fvisibility=hidden \
 	-ffreestanding -Wall -Wextra -Werror -shared -nostdlib -fuse-ld=lld \
 	-Wl,-soname,libvmmem_shim.so "$(dirname "$0")/libvmmem_shim.c" \
 	-o "$(dirname "$out")/libvmmem_shim.so"
+clang --target=aarch64-linux-android29 -O2 -fPIC -fvisibility=hidden \
+	-ffreestanding -Wall -Wextra -Werror -shared -nostdlib -fuse-ld=lld \
+	-Wl,-soname,libwakelock_shim.so "$(dirname "$0")/libwakelock_shim.c" \
+	-o "$(dirname "$out")/libwakelock_shim.so"

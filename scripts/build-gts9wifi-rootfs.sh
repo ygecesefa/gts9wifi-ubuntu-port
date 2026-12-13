@@ -227,7 +227,7 @@ install -m0755 "$fp_out/gts9wifi-fingerprint-secure-owner" "$fp_out/gts9wifi-bin
 	"$rootfs/usr/libexec/"
 install -d -m0755 "$rootfs/usr/lib/gts9wifi/fingerprint"
 install -m0644 "$fp_out/liblog_capture.so" "$fp_out/libvmmem_shim.so" \
-	"$rootfs/usr/lib/gts9wifi/fingerprint/"
+	"$fp_out/libwakelock_shim.so" "$rootfs/usr/lib/gts9wifi/fingerprint/"
 # The overlay's frame-presented bridge (matched to Mutter 14).
 install -m0644 "$fp_out/libgts9wifi-presented.so" "$rootfs/usr/lib/aarch64-linux-gnu/"
 install -D -m0644 "$fp_out/Gts9wifiPresented-1.0.typelib" \

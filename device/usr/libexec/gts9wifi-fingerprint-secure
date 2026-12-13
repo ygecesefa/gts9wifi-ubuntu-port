@@ -77,6 +77,7 @@ def runtime_preflight():
             raise RuntimeError(f'runtime hash mismatch: {name}')
     protected(SHIMS / 'liblog_capture.so')
     protected(SHIMS / 'libvmmem_shim.so')
+    protected(SHIMS / 'libwakelock_shim.so')
     protected(Path(OWNER))
     protected(Path(CTXMGR))
     for module in MODULES:
@@ -148,7 +149,7 @@ def daemon_argv(name):
     binds = ' && '.join(
         f'mount --bind {NVM / d} /mnt/vendor/{d}' for d in ('persist', 'spunvm'))
     preload = ':'.join(str(SHIMS / so) for so in
-                       ('liblog_capture.so', 'libvmmem_shim.so'))
+                       ('liblog_capture.so', 'libvmmem_shim.so', 'libwakelock_shim.so'))
     android_env = f'LD_LIBRARY_PATH={RUNTIME / "lib64"} LD_PRELOAD={preload}'
     return ['unshare', '--mount', '--propagation', 'private', 'sh', '-c',
             f'{binds} && exec env {android_env} "$0" "$1"',
@@ -255,6 +256,28 @@ def boot():
     except BaseException as error:
         inhibitor.terminate()
         publish('failed', owner)
+        try:
+            procs_now = remoteprocs()
+            spss_offline = bool(procs_now) and all(
+                (p / 'state').read_text().strip() == 'offline' for p in procs_now
+            )
+        except OSError:
+            spss_offline = False
+        if spss_offline and owner is None:
+            print(f'Secure startup unavailable: {error}; SPSS remained offline, stopping helpers',
+                  flush=True)
+            for child in children:
+                if child.poll() is None:
+                    child.terminate()
+            deadline = time.monotonic() + 3
+            for child in children:
+                if child.poll() is None:
+                    try:
+                        child.wait(timeout=max(0.0, deadline - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+            return
         print(f'Secure startup unavailable: {error}; retaining resources until reboot',
               flush=True)
         # Never kill a child that may have lent memory to the TA.

@@ -7,7 +7,7 @@
 #   packages/libfprint-2-2_*+gts9wifi*.deb   libfprint with the EL721 driver
 #   fingerprint/gts9wifi-fingerprint-secure-owner
 #   fingerprint/gts9wifi-binder-ctxmgr
-#   fingerprint/liblog_capture.so, libvmmem_shim.so   (bionic LD_PRELOAD shims)
+#   fingerprint/liblog_capture.so, libvmmem_shim.so, libwakelock_shim.so   (bionic LD_PRELOAD shims)
 #   fingerprint/libgts9wifi-presented.so, Gts9wifiPresented-1.0.typelib
 # Uses the noble arm64 build chroot of build-libfprint-el721.sh; nothing
 # proprietary is involved (Samsung's binaries come from the tablet itself, see
@@ -52,5 +52,5 @@ install -m0644 "$buildroot/build/presented-bridge/libgts9wifi-presented.so" \
 echo "== bionic shims"
 bash "$here/build-liblog-capture.sh" stub "$out/liblog_capture.so"
 (cd "$out" && sha256sum gts9wifi-fingerprint-secure-owner gts9wifi-binder-ctxmgr \
-	liblog_capture.so libvmmem_shim.so libgts9wifi-presented.so \
+	liblog_capture.so libvmmem_shim.so libwakelock_shim.so libgts9wifi-presented.so \
 	Gts9wifiPresented-1.0.typelib > SHA256SUMS && cat SHA256SUMS)
