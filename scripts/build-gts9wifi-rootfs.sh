@@ -374,6 +374,7 @@ for unit in gts9wifi-usb-net.service gts9wifi-device-control.service \
 	gts9wifi-wifi-address.service gts9wifi-wifi-unbind.service gts9wifi-boot-animation.service \
 	gts9wifi-fingerprint-runtime.service gts9wifi-fingerprint-secure.service \
 	gts9wifi-fingerprint-ui.service gts9wifi-zram.service \
+	gts9wifi-power-profile.service \
 	ssh.service NetworkManager.service; do
 	chroot "$rootfs" systemctl enable "$unit" >/dev/null 2>&1 || echo "  ! could not enable $unit"
 done

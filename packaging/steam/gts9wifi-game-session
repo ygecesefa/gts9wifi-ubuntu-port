@@ -26,6 +26,9 @@
 #                        starts. Frozen in the background it still held
 #                        ~250 MB of RAM and ~2.5 GB in zram swap (measured
 #                        during a game); it is not started again afterwards
+#   WIFI_LOW_LATENCY=0|1 (1) disable Wi-Fi 802.11 power save while a game or
+#                        Remote Play stream (chiaki-ng) is active, restoring
+#                        power save when it ends
 #   HEAT_CPU_MAX=100     °C, hottest cpu*/gpu* thermal zone. The kernel slows
 #                        the CPU from 90-95 °C on and powers off at 110 °C,
 #                        so a game normally sits below this
@@ -46,7 +49,7 @@ CONF = os.path.join(
     "gts9wifi", "steam.conf")
 STEAMAPPS = os.path.expanduser("~/.local/share/Steam/steamapps")
 DEFAULTS = {"KEEP_AWAKE": 1, "LOCK_ROTATION": 1, "HEAT_GUARD": 1, "STOP_WAYDROID": 1,
-            "HEAT_CPU_MAX": 100, "HEAT_BATTERY_MAX": 45}
+            "WIFI_LOW_LATENCY": 1, "HEAT_CPU_MAX": 100, "HEAT_BATTERY_MAX": 45}
 HOLD = 20          # seconds a limit must be exceeded
 INTERVAL = 2       # while a game runs
 IDLE_INTERVAL = 5
@@ -64,6 +67,9 @@ EMULATORS = {
     "org.purei.Play": "Play!",
     "app.xemu.xemu": "xemu",
     "org.mamedev.MAME": "MAME",
+}
+STREAMING_APPS = {
+    "io.github.streetpea.Chiaki4deck": "chiaki-ng",
 }
 APP_SLICE = f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice"
 ROTATION = ("org.gnome.settings-daemon.peripherals.touchscreen", "orientation-lock")
@@ -93,18 +99,28 @@ def cmdline(pid):
         return []
 
 
-def emulators():
-    """Ids of the EMULATORS that are open."""
+def flatpak_scopes(allow):
+    """Ids from `allow` that currently have an open Flatpak scope."""
     found = set()
     try:
         for name in os.listdir(APP_SLICE):
             if name.startswith("app-flatpak-") and name.endswith(".scope"):
                 appid = name[len("app-flatpak-"):-len(".scope")].rpartition("-")[0]
-                if appid in EMULATORS:
+                if appid in allow:
                     found.add(appid)
     except OSError:
         pass
     return found
+
+
+def emulators():
+    """Ids of the EMULATORS that are open."""
+    return flatpak_scopes(EMULATORS)
+
+
+def streaming_apps():
+    """Ids of the STREAMING_APPS (e.g. chiaki-ng) that are open."""
+    return flatpak_scopes(STREAMING_APPS)
 
 
 def steam_games():
@@ -243,17 +259,30 @@ def stop_waydroid():
         pass
 
 
+def set_wifi_lowlatency(enable):
+    try:
+        subprocess.run(
+            ["systemctl", "start" if enable else "stop", "gts9wifi-wifi-lowlatency.service"],
+            timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 class Session:
     def __init__(self):
         self.inhibitor = None
         self.rotation_before = None
         self.waydroid_done = False      # once per game, not on every loop
+        self.wifi_lowlatency = False
 
-    def enter(self, conf):
-        if conf["STOP_WAYDROID"] and not self.waydroid_done:
+    def enter(self, conf, stop_waydroid_now=True):
+        if stop_waydroid_now and conf["STOP_WAYDROID"] and not self.waydroid_done:
             self.waydroid_done = True
             if waydroid_running():
                 stop_waydroid()
+        if conf["WIFI_LOW_LATENCY"] and not self.wifi_lowlatency:
+            self.wifi_lowlatency = True
+            set_wifi_lowlatency(True)
         if conf["KEEP_AWAKE"] and self.inhibitor is None:
             try:
                 self.inhibitor = subprocess.Popen(
@@ -270,6 +299,9 @@ class Session:
 
     def leave(self):
         self.waydroid_done = False
+        if self.wifi_lowlatency:
+            self.wifi_lowlatency = False
+            set_wifi_lowlatency(False)
         if self.inhibitor is not None:
             self.inhibitor.terminate()
             self.inhibitor = None
@@ -301,19 +333,20 @@ def main():
                 mtime = None
             if mtime != conf_mtime:
                 conf, conf_mtime = read_conf(), mtime
-                if session.inhibitor or session.rotation_before:
+                if session.inhibitor or session.rotation_before or session.wifi_lowlatency:
                     session.leave()         # applied again below with the new settings
 
             trust_steam_shortcuts()
-            steam, emus = steam_games(), emulators()
-            running = bool(steam or emus)
-            if running:
-                session.enter(conf)
+            steam, emus, streams = steam_games(), emulators(), streaming_apps()
+            games_running = bool(steam or emus)
+            active = games_running or bool(streams)
+            if active:
+                session.enter(conf, stop_waydroid_now=games_running)
             else:
                 session.leave()
                 hot_since = None
 
-            if running and conf["HEAT_GUARD"]:
+            if games_running and conf["HEAT_GUARD"]:
                 cpu, battery = temperatures()
                 why = None
                 if cpu is not None and cpu >= conf["HEAT_CPU_MAX"]:
@@ -334,7 +367,7 @@ def main():
                     notify("Game closed: the tablet got too hot",
                            f"{why}. Closed {names} to let it cool down.")
                     hot_since = None
-            time.sleep(INTERVAL if running else IDLE_INTERVAL)
+            time.sleep(INTERVAL if active else IDLE_INTERVAL)
     finally:
         session.leave()
 

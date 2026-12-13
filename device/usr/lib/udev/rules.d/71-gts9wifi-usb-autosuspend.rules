@@ -1,0 +1,8 @@
+# gts9wifi: allow the USB3 controller and combo PHY to runtime-suspend when idle.
+#
+# By default dwc3-qcom (a600000.usb) and its QMP combo PHY (88e8000.phy) stay
+# power/control=on, holding usb30_prim_gdsc at performance level 256 and a
+# permanent 2.5 GB/s interconnect bandwidth vote even when no USB data host is
+# attached (udc/state=not attached).  Enabling autosuspend lets both suspend
+# while keeping USB-PD charging and the ECM debug gadget functional on attach.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="a600000.usb|88e8000.phy", TEST=="power/control", ATTR{power/control}="auto"

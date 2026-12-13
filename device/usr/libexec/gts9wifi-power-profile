@@ -1,0 +1,126 @@
+#!/usr/bin/python3
+"""Apply SM8550 CPU frequency caps for GNOME's desktop power profiles.
+
+On DT-based ARM64 boards, power-profiles-daemon runs with a placeholder
+platform driver so switching between Balanced and Power Saver has no hardware
+effect on its own.  This event-driven D-Bus listener bridges ActiveProfile to
+each CPU policy's scaling_max_freq without polling:
+
+  - power-saver: cap each cluster to an efficient operating point while
+                 preserving schedutil scaling and all deep CPU idle states.
+  - balanced / performance: restore each cluster's full hardware maximum.
+"""
+from pathlib import Path
+import signal
+import sys
+
+from gi.repository import Gio, GLib
+
+CPUFREQ = Path('/sys/devices/system/cpu/cpufreq')
+NAME = 'net.hadess.PowerProfiles'
+OBJECT = '/net/hadess/PowerProfiles'
+
+# Target caps (kHz) in power-saver mode; matched to the closest available OPP
+# <= target so the policy works across SM8550 kernel/OPP revisions.
+POWER_SAVER_TARGETS = {
+    'policy0': 1555200,  # Silver Cortex-A510 (max 2.02 GHz -> 1.56 GHz)
+    'policy3': 1785600,  # Gold Cortex-A710/A715 (max 2.80 GHz -> 1.79 GHz)
+    'policy7': 1843200,  # Prime Cortex-X3 (max 2.96/3.36 GHz -> 1.84 GHz)
+}
+
+
+def pick_freq(policy_dir, target_khz):
+    avail_path = policy_dir / 'scaling_available_frequencies'
+    max_path = policy_dir / 'cpuinfo_max_freq'
+    min_path = policy_dir / 'cpuinfo_min_freq'
+    hw_max = int(max_path.read_text().strip())
+    hw_min = int(min_path.read_text().strip())
+    if target_khz is None:
+        return hw_max
+    if avail_path.exists():
+        freqs = sorted(int(f) for f in avail_path.read_text().split() if f.isdigit())
+        candidates = [f for f in freqs if hw_min <= f <= min(target_khz, hw_max)]
+        if candidates:
+            return candidates[-1]
+    return max(hw_min, min(target_khz, hw_max))
+
+
+def discover_policies():
+    policies = {}
+    for name, target in POWER_SAVER_TARGETS.items():
+        p = CPUFREQ / name
+        if (p / 'scaling_max_freq').exists() and (p / 'cpuinfo_max_freq').exists():
+            policies[name] = (p, target)
+    return policies
+
+
+def main():
+    policies = discover_policies()
+    if not policies:
+        print('No SM8550 cpufreq policies found; exiting', flush=True)
+        return 0
+
+    originals = {name: (p / 'scaling_max_freq').read_text().strip()
+                 for name, (p, _) in policies.items()}
+    last_written = {}
+    failed = False
+    loop = GLib.MainLoop()
+
+    def apply(profile):
+        if profile == 'power-saver':
+            saver = True
+        elif profile in ('balanced', 'performance'):
+            saver = False
+        else:
+            return
+        applied = []
+        for name, (p, target) in sorted(policies.items()):
+            freq = str(pick_freq(p, target if saver else None))
+            max_file = p / 'scaling_max_freq'
+            if max_file.read_text().strip() != freq:
+                max_file.write_text(freq + '\n')
+            last_written[name] = freq
+            applied.append(f'{name}={freq}')
+        print(f'power profile={profile}: {" ".join(applied)}', flush=True)
+
+    def refresh(proxy, *_args):
+        nonlocal failed
+        value = proxy.get_cached_property('ActiveProfile')
+        if value is not None:
+            try:
+                apply(value.unpack())
+            except OSError as exc:
+                print(f'Cannot apply CPU frequency cap: {exc}',
+                      file=sys.stderr, flush=True)
+                failed = True
+                loop.quit()
+
+    proxy = Gio.DBusProxy.new_for_bus_sync(
+        Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, NAME, OBJECT, NAME, None)
+    proxy.connect('g-properties-changed', refresh)
+    proxy.connect('notify::g-name-owner', refresh)
+    if proxy.get_name_owner() is None:
+        apply('balanced')
+    else:
+        refresh(proxy)
+    if failed:
+        return 1
+
+    def stop():
+        try:
+            for name, (p, _) in policies.items():
+                max_file = p / 'scaling_max_freq'
+                if name in last_written and max_file.read_text().strip() == last_written[name]:
+                    max_file.write_text(originals[name] + '\n')
+        finally:
+            loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
+    loop.run()
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

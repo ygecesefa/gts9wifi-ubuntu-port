@@ -1,0 +1,17 @@
+[Unit]
+Description=Low-latency Wi-Fi mode (disables 802.11 power save while active)
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/gts9wifi-wifi-lowlatency off
+ExecStop=/usr/libexec/gts9wifi-wifi-lowlatency on
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Toggle Wi-Fi 802.11 power save on all wireless interfaces.
+# Used by gts9wifi-wifi-lowlatency.service so gaming and Remote Play (chiaki-ng)
+# run with steady ~5 ms latency while desktop/idle use keeps power save on.
+set -eu
+
+mode=${1:-}
+case "$mode" in
+on|off) ;;
+*)
+	echo "usage: $0 on|off" >&2
+	exit 2
+	;;
+esac
+
+for w in /sys/class/net/*/wireless; do
+	[ -e "$w" ] || continue
+	iface=${w#/sys/class/net/}
+	iface=${iface%/wireless}
+	iw dev "$iface" set power_save "$mode" 2>/dev/null || true
+done
