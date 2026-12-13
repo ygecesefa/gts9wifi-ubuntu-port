@@ -12,3 +12,9 @@ enabled-extensions=['gnome-gts9wifi@tabs9linux', 'gts9wifi-fingerprint-overlay@t
 # suspend before a long press is seen.
 [org.gnome.settings-daemon.plugins.power]
 power-button-action='nothing'
+
+# Avoid background GNOME Software update downloads hammering the microSD and
+# CPU at login; users can still check and install updates manually.
+[org.gnome.software]
+download-updates=false
+download-updates-notify=false
