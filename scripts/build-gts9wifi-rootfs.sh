@@ -44,8 +44,11 @@ suite=noble
 mirror=${UBUNTU_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 hostname=gts9wifi
 # Release images are English (US keyboard, UTC); a personal build can set
-# e.g. GTS9WIFI_LOCALE=tr_TR.UTF-8 GTS9WIFI_KEYMAP=tr GTS9WIFI_TZ=Europe/Istanbul.
+# e.g. GTS9WIFI_LOCALE=ko_KR.UTF-8 GTS9WIFI_KEYMAP=us GTS9WIFI_TZ=Asia/Seoul
+# or   GTS9WIFI_LOCALE=tr_TR.UTF-8 GTS9WIFI_KEYMAP=tr GTS9WIFI_TZ=Europe/Istanbul.
 locale=${GTS9WIFI_LOCALE:-en_US.UTF-8}
+locale_lang=${locale%%_*}
+locale_lang=${locale_lang%%.*}
 keymap=${GTS9WIFI_KEYMAP:-us}
 timezone=${GTS9WIFI_TZ:-Etc/UTC}
 user=${GTS9WIFI_USER:-ubuntu}
@@ -67,8 +70,15 @@ case "$rootfs" in
 	*) echo "refusing to build outside $root/build: $rootfs" >&2; exit 1 ;;
 esac
 
-# Package set of the S9 Ultra port, localised for Turkish instead of Spanish.
-packages=$(tr -d ' \n' <<'EOF'
+# Package set of the S9 Ultra port; extra language packs follow GTS9WIFI_LOCALE.
+locale_packages="language-pack-en"
+if [ "$locale_lang" != en ]; then
+	locale_packages="$locale_packages,language-pack-$locale_lang,language-pack-gnome-$locale_lang"
+fi
+if [ "$locale_lang" = ko ]; then
+	locale_packages="$locale_packages,ibus-hangul,fonts-noto-cjk"
+fi
+packages=$(tr -d ' \n' <<EOF
 ubuntu-minimal,ubuntu-standard,
 systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,udev,dbus,
 initramfs-tools,busybox-initramfs,
@@ -101,7 +111,7 @@ solaar,
 iio-sensor-proxy,upower,power-profiles-daemon,
 gstreamer1.0-plugins-good,gstreamer1.0-plugins-bad,totem,
 fonts-ubuntu,fonts-noto-color-emoji,
-language-pack-tr,language-pack-gnome-tr,language-pack-en,
+$locale_packages,
 gnome-software,gnome-software-plugin-snap
 EOF
 )
@@ -395,9 +405,10 @@ if [ "$chiaki" = 1 ]; then
 	install -m 0644 "$chiaki_bundle" "$rootfs/tmp/chiaki-ng-gts9wifi.flatpak"
 	rootfs_net_enter
 	chroot "$rootfs" flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	# Only English and Turkish translations of the runtime: all languages
-	# took 900 MB and pushed the installer zip past GitHub's 2 GiB limit.
-	chroot "$rootfs" flatpak config --system --set languages 'en;tr'
+	# Limit Flatpak runtime translations to English (+ GTS9WIFI_LOCALE language):
+	# all languages took 900 MB and pushed the installer zip past GitHub's 2 GiB limit.
+	flatpak_langs=$([ "$locale_lang" = en ] && echo en || echo "en;$locale_lang")
+	chroot "$rootfs" flatpak config --system --set languages "$flatpak_langs"
 	# bwrap cannot run Flatpak's triggers in a chroot ("Failed to make /
 	# slave"); they only refresh caches, which the first boot redoes.
 	# A rebuild (SKIP_BOOTSTRAP=1) replaces the app; its runtime stays.
