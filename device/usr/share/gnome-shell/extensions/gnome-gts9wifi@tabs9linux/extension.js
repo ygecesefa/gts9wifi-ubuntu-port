@@ -18,13 +18,18 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {KeyboardButton} from './keyboardButton.js';
 import {OskFocus} from './oskFocus.js';
 import {SleepWarning} from './sleepWarning.js';
+import {TouchRightClick} from './touchRightClick.js';
 
 export default class Gts9wifiExtension extends Extension {
     enable() {
+        const settings = this.getSettings();
         this._oskFocus = new OskFocus();
         this._oskFocus.enable();
-        this._keyboardButton = new KeyboardButton(this.getSettings());
+        this._keyboardButton = new KeyboardButton(settings);
         this._keyboardButton.enable();
+        this._touchRightClick = new TouchRightClick(settings,
+            (x, y) => this._keyboardButton?.containsPoint(x, y) ?? false);
+        this._touchRightClick.enable();
         this._sleepWarning = new SleepWarning();
         this._sleepWarning.enable();
     }
@@ -32,6 +37,8 @@ export default class Gts9wifiExtension extends Extension {
     disable() {
         this._sleepWarning?.disable();
         this._sleepWarning = null;
+        this._touchRightClick?.disable();
+        this._touchRightClick = null;
         this._keyboardButton?.disable();
         this._keyboardButton = null;
         this._oskFocus?.disable();
