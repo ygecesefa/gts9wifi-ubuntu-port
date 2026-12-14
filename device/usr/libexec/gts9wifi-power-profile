@@ -59,6 +59,19 @@ def discover_policies():
     return policies
 
 
+def set_cpu_boost(enable):
+    boost_path = CPUFREQ / 'boost'
+    if not boost_path.exists():
+        return None
+    val = '1' if enable else '0'
+    try:
+        if boost_path.read_text().strip() != val:
+            boost_path.write_text(val + '\n')
+        return val
+    except OSError:
+        return None
+
+
 def set_wifi_powersave(enable):
     iw = shutil.which('iw') or '/usr/sbin/iw'
     mode = 'on' if enable else 'off'
@@ -107,6 +120,8 @@ def main():
 
     originals = {name: (p / 'scaling_max_freq').read_text().strip()
                  for name, (p, _) in policies.items()}
+    boost_path = CPUFREQ / 'boost'
+    original_boost = boost_path.read_text().strip() if boost_path.exists() else None
     last_written = {}
     failed = False
     loop = GLib.MainLoop()
@@ -139,6 +154,10 @@ def main():
             saver = False
         else:
             return
+        boost_state = None
+        if not saver:
+            # Enable boost BEFORE restoring scaling_max_freq so cpuinfo_max_freq exposes 3.36 GHz.
+            boost_state = set_cpu_boost(True)
         applied = []
         for name, (p, target) in sorted(policies.items()):
             freq = str(pick_freq(p, target if saver else None))
@@ -147,13 +166,17 @@ def main():
                 max_file.write_text(freq + '\n')
             last_written[name] = freq
             applied.append(f'{name}={freq}')
+        if saver:
+            # Disable boost AFTER capping scaling_max_freq so policy7 drops cleanly to 2.956 GHz max.
+            boost_state = set_cpu_boost(False)
         set_wifi_powersave(saver)
         current_uclamp = 0 if saver else COMPOSITOR_UCLAMP_MIN
         cancel_uclamp_retry()
         if not set_compositor_uclamp(current_uclamp):
             uclamp_retries_left = 15
             uclamp_retry_id = GLib.timeout_add_seconds(2, retry_uclamp)
-        print(f'power profile={profile}: {" ".join(applied)} wifi_ps={"on" if saver else "off"} shell_uclamp={current_uclamp}', flush=True)
+        boost_msg = f' boost={boost_state}' if boost_state is not None else ''
+        print(f'power profile={profile}: {" ".join(applied)}{boost_msg} wifi_ps={"on" if saver else "off"} shell_uclamp={current_uclamp}', flush=True)
 
     def refresh(proxy, *_args):
         nonlocal failed
@@ -205,6 +228,11 @@ def main():
                 max_file = p / 'scaling_max_freq'
                 if name in last_written and max_file.read_text().strip() == last_written[name]:
                     max_file.write_text(originals[name] + '\n')
+            if original_boost is not None and boost_path.exists():
+                try:
+                    boost_path.write_text(original_boost + '\n')
+                except OSError:
+                    pass
         finally:
             loop.quit()
         return GLib.SOURCE_REMOVE
