@@ -1,7 +1,19 @@
 {
   "policies": {
     "Preferences": {
+      "media.ffmpeg.vaapi.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "media.hardware-video-decoding.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
       "media.hardware-video-decoding.force-enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "widget.dmabuf.force-enabled": {
         "Value": true,
         "Status": "default"
       },
