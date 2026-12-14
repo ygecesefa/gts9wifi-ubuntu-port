@@ -69,6 +69,7 @@ export default class Gts9wifiPreferences extends ExtensionPreferences {
         if (boot)
             page.add(boot);
         page.add(this._lockGroup());
+        page.add(this._touchscreenGroup());
         page.add(this._keyboardGroup());
         window.add(page);
     }
@@ -139,6 +140,68 @@ export default class Gts9wifiPreferences extends ExtensionPreferences {
                 this._screensaver.set_boolean('ubuntu-lock-on-suspend', !row.active);
         });
         group.add(row);
+        return group;
+    }
+
+    _touchscreenGroup() {
+        const settings = this.getSettings();
+        const group = new Adw.PreferencesGroup({title: _('Touchscreen')});
+        const modes = ['off', 'two-finger-tap', 'long-press', 'both'];
+        const labels = Gtk.StringList.new([
+            _('Off'),
+            _('Two-finger tap'),
+            _('One-finger long press'),
+            _('Both (two-finger tap + long press)'),
+        ]);
+
+        const current = settings.get_string('touch-right-click-mode');
+        const modeRow = new Adw.ComboRow({
+            title: _('Touchscreen right-click'),
+            subtitle: _('Trigger a global right-click (including X11/Wayland apps) by finger touch without affecting scroll, pinch-zoom, or the on-screen keyboard.'),
+            model: labels,
+            selected: Math.max(0, modes.indexOf(current)),
+        });
+
+        const delayRow = new Adw.SpinRow({
+            title: _('Long-press delay (ms)'),
+            subtitle: _('How long to hold one finger still before right-click arms (lift to open menu).'),
+            adjustment: new Gtk.Adjustment({
+                lower: 300,
+                upper: 1200,
+                step_increment: 50,
+                page_increment: 100,
+                value: settings.get_int('touch-right-click-delay'),
+            }),
+        });
+        settings.bind('touch-right-click-delay', delayRow, 'value',
+            Gio.SettingsBindFlags.DEFAULT);
+
+        const syncSensitivity = mode => {
+            delayRow.sensitive = mode === 'long-press' || mode === 'both';
+        };
+        syncSensitivity(current);
+
+        let syncing = false;
+        modeRow.connect('notify::selected', () => {
+            if (syncing)
+                return;
+            const mode = modes[modeRow.selected] ?? 'two-finger-tap';
+            settings.set_string('touch-right-click-mode', mode);
+            syncSensitivity(mode);
+        });
+        settings.connect('changed::touch-right-click-mode', () => {
+            const mode = settings.get_string('touch-right-click-mode');
+            const idx = modes.indexOf(mode);
+            syncSensitivity(mode);
+            if (idx >= 0 && modeRow.selected !== idx) {
+                syncing = true;
+                modeRow.selected = idx;
+                syncing = false;
+            }
+        });
+
+        group.add(modeRow);
+        group.add(delayRow);
         return group;
     }
 

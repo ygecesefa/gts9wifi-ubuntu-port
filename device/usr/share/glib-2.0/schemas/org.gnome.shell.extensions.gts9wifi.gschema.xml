@@ -12,5 +12,22 @@
       <summary>Button position</summary>
       <description>Position of the button as fractions of the monitor's free area, so it stays in place across rotations.</description>
     </key>
+    <key name="touch-right-click-mode" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="two-finger-tap"/>
+        <choice value="long-press"/>
+        <choice value="both"/>
+      </choices>
+      <default>'two-finger-tap'</default>
+      <summary>Touchscreen right-click gesture</summary>
+      <description>Choose how finger touch triggers a global right-click: disabled (off), two-finger tap (two-finger-tap), stationary one-finger hold (long-press), or both.</description>
+    </key>
+    <key name="touch-right-click-delay" type="i">
+      <range min="300" max="1200"/>
+      <default>550</default>
+      <summary>Touchscreen long-press delay (ms)</summary>
+      <description>Hold duration in milliseconds before one-finger long-press right-click arms.</description>
+    </key>
   </schema>
 </schemalist>

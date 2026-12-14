@@ -94,7 +94,7 @@ yaru-theme-icon,yaru-theme-gtk,yaru-theme-sound,yaru-theme-gnome-shell,
 gnome-keyring,libpam-gnome-keyring,
 mesa-utils,mesa-vulkan-drivers,libgl1-mesa-dri,vulkan-tools,
 libdrm-tests,edid-decode,
-pipewire,pipewire-pulse,pipewire-audio,wireplumber,
+pipewire,pipewire-pulse,pipewire-audio,wireplumber,rtkit,
 pulseaudio-utils,
 libspa-0.2-bluetooth,bluez,alsa-ucm-conf,alsa-utils,
 solaar,
@@ -227,7 +227,7 @@ install -m0755 "$fp_out/gts9wifi-fingerprint-secure-owner" "$fp_out/gts9wifi-bin
 	"$rootfs/usr/libexec/"
 install -d -m0755 "$rootfs/usr/lib/gts9wifi/fingerprint"
 install -m0644 "$fp_out/liblog_capture.so" "$fp_out/libvmmem_shim.so" \
-	"$rootfs/usr/lib/gts9wifi/fingerprint/"
+	"$fp_out/libwakelock_shim.so" "$rootfs/usr/lib/gts9wifi/fingerprint/"
 # The overlay's frame-presented bridge (matched to Mutter 14).
 install -m0644 "$fp_out/libgts9wifi-presented.so" "$rootfs/usr/lib/aarch64-linux-gnu/"
 install -D -m0644 "$fp_out/Gts9wifiPresented-1.0.typelib" \
@@ -374,6 +374,7 @@ for unit in gts9wifi-usb-net.service gts9wifi-device-control.service \
 	gts9wifi-wifi-address.service gts9wifi-wifi-unbind.service gts9wifi-boot-animation.service \
 	gts9wifi-fingerprint-runtime.service gts9wifi-fingerprint-secure.service \
 	gts9wifi-fingerprint-ui.service gts9wifi-zram.service \
+	gts9wifi-power-profile.service \
 	ssh.service NetworkManager.service; do
 	chroot "$rootfs" systemctl enable "$unit" >/dev/null 2>&1 || echo "  ! could not enable $unit"
 done

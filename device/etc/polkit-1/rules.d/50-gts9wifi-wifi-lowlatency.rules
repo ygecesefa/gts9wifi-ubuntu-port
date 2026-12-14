@@ -1,0 +1,11 @@
+// Allows the active local session (e.g. gts9wifi-game-session) to toggle
+// low-latency Wi-Fi mode while a game or chiaki-ng stream is running.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "gts9wifi-wifi-lowlatency.service" &&
+        subject.local && subject.active) {
+        var verb = action.lookup("verb");
+        if (verb == "start" || verb == "stop" || verb == "restart")
+            return polkit.Result.YES;
+    }
+});

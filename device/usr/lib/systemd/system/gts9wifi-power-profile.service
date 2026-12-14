@@ -1,0 +1,21 @@
+[Unit]
+Description=Apply SM8550 CPU frequency caps for the active desktop power profile
+After=power-profiles-daemon.service
+ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/gts9wifi-power-profile
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ReadWritePaths=/sys/devices/system/cpu/cpufreq
+
+[Install]
+WantedBy=graphical.target

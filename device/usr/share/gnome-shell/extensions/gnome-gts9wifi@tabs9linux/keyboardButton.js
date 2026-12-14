@@ -186,4 +186,12 @@ export class KeyboardButton {
         else
             keyboard.open(Main.layoutManager.primaryIndex);
     }
+
+    containsPoint(x, y) {
+        if (!this._button?.visible)
+            return false;
+        const [bx, by] = this._button.get_transformed_position();
+        const [bw, bh] = this._button.get_transformed_size();
+        return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+    }
 }

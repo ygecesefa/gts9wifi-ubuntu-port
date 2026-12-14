@@ -1,0 +1,25 @@
+From: SM-X710 Galaxy Boost
+Subject: [PATCH] arm64: dts: qcom: gts9wifi: add SM8550-AC 3.36 GHz CPU7 and 719 MHz GPU OPPs
+
+--- a/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-samsung-gts9wifi.dts
+@@ -1882,3 +1882,19 @@
+ &{/soc@0/remoteproc@32300000} {
+ 	/delete-property/ memory-region;
+ };
++
++&cpu7_opp_table {
++	opp-3360000000 {
++		opp-hz = /bits/ 64 <3360000000>;
++		opp-peak-kBps = <(933000 * 16) (3686000 * 4) (1689600 * 32)>;
++	};
++};
++
++&gpu_opp_table {
++	opp-719000000 {
++		opp-hz = /bits/ 64 <719000000>;
++		opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
++		opp-peak-kBps = <16500000>;
++		qcom,opp-acd-level = <0x882e5ffd>;
++	};
++};

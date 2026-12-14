@@ -1,0 +1,6 @@
+# fingerprint/build-libfprint-el721.sh: EgisTec EL721 UDFPS driver.
+# Prevent Ubuntu archive updates from silently replacing the patched local
+# package; rebuild against the newer Ubuntu version before upgrading.
+Package: libfprint-2-2
+Pin: release o=Ubuntu
+Pin-Priority: -1

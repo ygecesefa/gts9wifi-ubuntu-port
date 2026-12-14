@@ -1,0 +1,6 @@
+# Galaxy Tab S9 Wi-Fi (SM-X710) native .deb Chromium flags:
+# - Wayland + Turnip ANGLE/Vulkan (avoids Freedreno OpenGL corruption)
+# - Wayland text-input-v3 IME for GNOME on-screen keyboard
+# - kWaylandExternalBeginFrameSource for 120 Hz pacing
+# - VA-API zero-copy decode via qcom-va-driver (msm_drv_video.so -> qcom-iris /dev/video17)
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --use-angle=vulkan --ignore-gpu-blocklist --render-node-override=/dev/dri/renderD128 --enable-features=kWaylandExternalBeginFrameSource,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks --enable-wayland-ime --wayland-text-input-version=3"

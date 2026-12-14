@@ -18,8 +18,10 @@ Changes for the X710 (gts9wifi), each visible in `git log -p` on these files:
 Nothing proprietary is in this repository: Samsung's binaries, the signed
 TA and the calibration blobs are copied from the tablet's own partitions at
 install time by `device/usr/libexec/gts9wifi-fingerprint-runtime`.
-`liblog_capture.c` is this port's own (the Ultra port's equivalent is not
-published).
+`liblog_capture.c` and `libwakelock_shim.c` are this port's own (the Ultra
+port's equivalent of `liblog_capture.c` is not published, and
+`libwakelock_shim.c` avoids Android 15/16 `libbinder` `WaitForProperty`
+busy-spinning inside `spdaemon`'s wakelock path).
 
 The fingerprint UI chain comes from the same Ultra port commit:
 
